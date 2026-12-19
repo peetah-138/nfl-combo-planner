@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.16.210"
+VERSION = "2026.12.18.211"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -49,9 +49,12 @@ CFG = {
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
+    "ltt_spring_off": False,      # KILL SWITCH for the live entry trade (LTT) spring (MONEY): the brake moves on every closed live trade (pooled per strategy, recent window, recovers, never to zero), the stop confirms on fresh reads and ignores a momentary wide or stale quote (bounded), sells in a short passive-then-aggressive IOC ladder with a short retry, a per-ticker cooldown after a stop-out (scales with the loss) or an unfilled takedown, and stop regret is recorded. Default False = on. True, junk or unreadable = the old behaviour (halving per 30 closed trades, one-try IOC stop, no cooldown).
     "friend_auto_off": False,   # KILL SWITCH for the friend first-run wizard's Full auto start (MONEY): default False = the wizard may turn Full auto on, after the risk tick, on a fresh friend install, with the friend's own small limits. True, junk or an unreadable settings file = the wizard saves the limits but leaves Full auto OFF.
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
+    "audit_trail_off": False,  # KILL SWITCH for the per-bet audit trail (record-only): default False = a row per bought bet (why, prices, checks passed, exit) is kept for the report; True, junk or an unreadable settings file = nothing is written. Nothing reads it to decide anything
+    "combo_edge_off": False,  # KILL SWITCH for the combo edge (MONEY, skip-only): default False = Full auto leaves a pregame combo out when its price is a longshot under an adaptive floor or when it shows negative expected return after fees (modeled chance marked down by the settled hit rate) under an adaptive allowance, apart from a small share that still goes through so the evidence keeps arriving, and spaces combo buys a few per pass. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
     "pool_analysis_off": False,   # KILL SWITCH for the nightly pool analysis job (default False = ON; True, junk or an unreadable settings file = OFF = no run, the pack on disk just ages out). It only runs on the ONE install flagged `pool_analysis_host`; the result is read back only through the cell skip, which can only add skips.
     "pool_analysis_host": False,   # This computer is the analysis host (default False, so a friend's install never runs it; ONLY a clean True counts, junk = not the host). Pete's production Mac sets it True.
@@ -64,7 +67,7 @@ CFG = {
     "slate_manage_live": False,   # RETIRED (replaced by the kill switch slate_manage_live_off; nothing reads this key). Was: OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
-    "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
+    "rank_shadow": True,  # (#172) rank shadow: price-edge rank vs calibrated-EV rank for every candidate; only the combo edge reads its settled combo rows (rs_cal_rows: calibration and recovery evidence), nothing else does; false = off (and then the combo edge calibration and allowance decay back to their priors as the evidence ages out)
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
@@ -346,7 +349,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
 
 
 def next_league():
@@ -14250,7 +14253,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18763,9 +18766,12 @@ def settings_page(all_games, days, counts):
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
+                        + switch("ltt_spring_off", "Turn OFF the live entry trade spring (otherwise a losing streak shrinks live entries trade by trade and a win lets them recover, the stop waits for a second fresh read and sells in short steps instead of one try, a market that just stopped out or went unfilled rests for a while, and what each stop saved or cost is recorded; every limit, floor and Pause stays the same)")
                         + switch("friend_auto_off", "Turn OFF the friend setup's Full auto start (otherwise the first-run wizard on a new friend install may turn Full auto on after the risk tick, inside the friend's own small limits)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("combo_edge_off", "Turn OFF the combo edge brakes (otherwise Full auto skips a cheap longshot combo and a combo that is expected to lose money after fees, apart from a small share that still goes through so it can learn, and spaces its combo buys a few at a time)")
+                        + switch("audit_trail_off", "Turn OFF the per-bet audit trail (otherwise each bought bet is written down once with why it was bought, the prices and checks at the time and how it ended, for a read-only report; it never decides, buys, sells or sizes anything)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("bal_share_off", "Turn OFF sharing one Kalshi account read between the two copies of the app (otherwise a background read reuses the other copy's read while no money has moved, and the open-bet check may use the balance read for sizing when it is under two minutes old; turned off, each copy reads for itself as before. It never changes a size, a cap or a limit)")
                         + switch("guard_share_off", "Turn OFF sharing the live loop's account read with the other copy (otherwise the sell-side loop's fresh read of your account is also used by the copy that sizes panel bets and checks spending caps, when it is a few seconds old and nothing was bought or sold since, so that copy sends fewer requests to Kalshi and is less often told to slow down; turned off, each copy reads for itself as before. It never uses a read from before a buy or sale, never changes a size, a cap or a limit, and Pause still stops everything)")
@@ -24706,7 +24712,8 @@ def _cand(kind, code, legs, chance, ret, why, **extra):
     pre = [k for k in (_kick_ts(l) for l in legs if not l.get("live")) if k]
     out = dict({"id": kind + ":" + "+".join(sorted(l["ticker"] for l in legs)), "kind": kind, "code": code,
                 "icon": (LEAGUES.get(code) or SPORTS.get(code) or {}).get("icon", ""),
-                "legs": [{k: l.get(k) for k in ("ticker", "event", "pick", "p", "fair", "game", "vs", "me", "sharp_line")} for l in legs],
+                "legs": [dict({k: l.get(k) for k in ("ticker", "event", "pick", "p", "fair", "game", "vs", "me", "sharp_line")},
+                              **({"fair_book": l["fair_book"]} if l.get("fair_book") is not None else {})) for l in legs],   # the books' devigged chance, kept for the audit trail
                 "league": league_tag(code, legs[0]["ticker"] if legs else ""),
                 "chance": round(chance, 4), "ret": round(ret, 4), "why": why,
                 "kick": min(kicks) if kicks else None, "last": max(kicks) if kicks else None}, **extra)
@@ -28413,6 +28420,16 @@ def _skipl_bet(c, at, why, setval=None, now=None):
         pass
 
 
+def _skipl_edge(c, at, why, setval=None, now=None):
+    """Note one combo the combo edge left out, under its OWN source label so its rows cannot crowd the autopilot filter's out of the per-source cap. Never raises."""
+    try:
+        tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+        day = _panel_day(at)
+        skip_note("combo_edge", f"{day}|{c.get('id')}|{str(why)[:20]}", why, setval, tks, _skip_pref(c), day=day, now=now)
+    except Exception:
+        pass
+
+
 def skip_close_fill(now=None, limit=500):
     """Give each noted skip its closing price and CLV once its games have started and the closes table has every leg
     (the same close_prices, mid=True, the stake rows use). A row whose legs never get a close (spreads/totals have none)
@@ -28628,6 +28645,293 @@ def timing_log_pass(now=None, log=console_note):
         except Exception:
             pass
         return 0
+
+
+# ---- (audit trail) per-bet audit trail. RECORD ONLY: one flat row per bought panel bet (real, paper and lab; the combo, the single, the
+# full-slate, the double-down and the live-entry modes), written by the watcher AFTER the panel pass (never on a buy path, never before an
+# order, outside the odds lock), so a later look can ask "why did we make this bet, what did the books and Kalshi think, which checks it
+# passed, and how did it end" by kind and by exploration share. A row is written when a bet is first seen bought (the filters are re-judged
+# then with the same pure functions the buy path used: the answer is what they say a few minutes after the buy, not a stored decision) and
+# only its outcome columns (exit, exit price, what holding would have paid, result) are refreshed afterwards. The book is the cached Kalshi
+# book (a peek, never a request) and is kept only when it was read within AUDIT["book_age"] seconds of the buy; the column book_lag says how
+# far. Prices are cents per contract; no dollar balance, stake, key or identity is stored. Nothing decides from this table: no buy, sale,
+# size, gate or learner reads it (t_audit_trail.py scans the engine for that). Switch `audit_trail_off` (default False = on; True, junk or an
+# unreadable settings file = off). Writes are best effort: every failure is swallowed. Storage is bounded: at most AUDIT["batch"] new rows a
+# pass; rows older than AUDIT["keep"] or beyond AUDIT["max_rows"] are trimmed hourly.
+AUDIT = {"keep": 180 * 86400, "max_rows": 20000, "batch": 150, "days": 10, "trim_every": 3600, "book_age": 300, "why": 400}
+AUDIT_RUN = {"trim": 0.0}
+AUDIT_KINDS = ("combo", "single", "fullslate", "doubledown", "live_entry")
+AUDIT_COLS = ("key", "ts", "upd", "mode", "day", "kind", "league", "legs_n", "origin", "why", "bought_at", "paid_c", "bid", "ask", "spread",
+              "book_lag", "p_model", "p_consensus", "p_kalshi", "p_mid", "f_edge", "f_cell", "f_clv", "f_ltt", "explore",
+              "exit", "exit_c", "held_c", "regret_c", "result", "net_c")
+AUDIT_OUT = ("exit", "exit_c", "held_c", "regret_c", "result", "net_c")     # the columns a later pass refreshes
+
+
+def audit_trail_on():
+    """True when the audit trail may write. Kill switch `audit_trail_off`: True/junk/unreadable = off."""
+    try:
+        return kill_allows("audit_trail_off") is True
+    except Exception:
+        return False
+
+
+def _audit_table():
+    store_x("create table if not exists audit_trail(key text primary key, ts real, upd real, mode text, day text, kind text, league text, "
+            "legs_n int, origin text, why text, bought_at real, paid_c real, bid real, ask real, spread real, book_lag real, p_model real, "
+            "p_consensus real, p_kalshi real, p_mid real, f_edge text, f_cell text, f_clv text, f_ltt text, explore int, exit text, "
+            "exit_c real, held_c real, regret_c real, result text, net_c real)")
+    store_x("create index if not exists audit_trail_ts on audit_trail(ts)")
+
+
+def _audit_num(v):
+    """A finite float, else None."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _audit_kind(mode, c):
+    """The bet's kind: combo, single, fullslate, doubledown or live_entry (its panel mode or its marks say which)."""
+    m, o = str(mode or ""), str(c.get("origin") or "")
+    if m.endswith("#fs") or o == "fullslate" or c.get("fullslate"):
+        return "fullslate"
+    if m.endswith("#dd") or o == "doubledown" or c.get("doubledown"):
+        return "doubledown"
+    if m.endswith("#lt") or o == "livetrade":
+        return "live_entry"
+    return "combo" if c.get("kind") == "combo" else "single"
+
+
+def _audit_paid_c(c):
+    """Cents paid per contract (a combo: its stake over what it pays; a single: its price), else None."""
+    if c.get("kind") == "combo":
+        pays, stake = _audit_num(c.get("pays")), _audit_num(c.get("stake"))
+        v = stake / pays if pays and stake is not None else None
+    else:
+        v = _audit_num(c.get("paid") or c.get("price"))
+    return round(100.0 * v, 3) if v and 0 < v <= 1.5 else None
+
+
+def _audit_book(c, bought_at):
+    """(bid, ask, spread, mid, lag) in dollars from the cached order books, no request. A single: its own book. A combo: the widest leg spread and the
+    product of the leg mids (bid and ask stay empty). A book is used only when read within AUDIT["book_age"] seconds of the buy. All None when absent."""
+    none = (None, None, None, None, None)
+    try:
+        bt = _audit_num(bought_at)
+        legs = [l for l in (c.get("legs") or []) if isinstance(l, dict) and l.get("ticker")]
+        got = []
+        for l in legs:
+            hit = BOOK_DEPTH.get(l["ticker"])
+            if not hit or bt is None or abs(hit[0] - bt) > AUDIT["book_age"]:
+                got.append(None)
+            else:
+                got.append((hit[0] - bt, hit[1]))
+        if not got or any(g is None for g in got):
+            return none
+        mids = []
+        for _lag, b in got:
+            bid, ask = _audit_num(b.get("bid")), _audit_num(b.get("ask"))
+            mids.append((bid + ask) / 2 if bid is not None and ask is not None else None)
+        mid = math.prod(mids) if all(m is not None for m in mids) else None
+        sp = [_audit_num(b.get("spread")) for _lag, b in got]
+        spread = max(sp) if sp and all(x is not None for x in sp) else None
+        lag = max(abs(g[0]) for g in got)
+        if len(legs) == 1:
+            b = got[0][1]
+            return _audit_num(b.get("bid")), _audit_num(b.get("ask")), spread, mid, round(got[0][0], 1)
+        return None, None, spread, mid, round(lag, 1)
+    except Exception:
+        return none
+
+
+def _audit_edge(c, bought_at):
+    """(state, explore) for the combo edge: 'exempt' (not a pregame combo), 'off', 'pass', 'through-longshot' / 'through-bar' (it would have been held
+    and is in the small share that goes through), 'unreadable'. A pure re-judgement with the same functions the buy path used."""
+    try:
+        if ce_exempt(c):
+            return "exempt", 0
+        if not combo_edge_on():
+            return "off", 0
+        bucket, _h = timing_bucket(c.get("kick"), bought_at, False)
+        if bucket == "live":
+            return "exempt", 0
+        chance, pct = float(c["chance"]), float(c["pct"])
+        if not (math.isfinite(chance) and math.isfinite(pct) and 0 < chance < 1 and pct > 0):
+            return "unreadable", 0
+        p = chance / pct
+        tab = ce_table()
+        floor = tab["floor"] if tab else CEDGE["ls_start"]
+        if p < floor - 1e-12:
+            return ("through-longshot", 1) if ce_through(c, "longshot") else ("held-longshot", 0)
+        g = ce_group(len(c.get("legs") or []))
+        need = ce_required_pct(p, tab["allow"][g] if tab else CEDGE["a_prior"], tab["cal"] if tab else CEDGE["cal_prior"])
+        if pct < need - 1e-12:
+            return ("through-bar", 1) if ce_through(c, "bar") else ("held-bar", 0)
+        return "pass", 0
+    except Exception:
+        return "unreadable", 0
+
+
+def _audit_cell(c):
+    """(state, explore) for the cell skip: 'off', 'clear' (its cell is not skipped), 'through' (a skipped cell's share that goes through)."""
+    try:
+        typ = CELL["kinds"].get(c.get("kind"))
+        if not cell_skip_on():
+            return "off", 0
+        if not typ:
+            return "clear", 0
+        tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+        lg = bet_key(tks) if tks else "mix"
+        if (typ, lg) not in (cell_table() or {}):
+            return "clear", 0
+        return ("through", 1) if cell_through(typ, lg, cell_bet_key(c)) else ("held", 0)
+    except Exception:
+        return "unreadable", 0
+
+
+def _audit_clv(c, bought_at):
+    """'vetoed-window' when the CLV veto is skipping this buy's window right now (read from its cache, nothing is recomputed), else 'clear'."""
+    try:
+        bucket, _h = timing_bucket(c.get("kick"), bought_at, bool(c.get("live")))
+        return "vetoed-window" if bucket in set(CLV_RUN.get("val") or ()) else "clear"
+    except Exception:
+        return "unreadable"
+
+
+def _audit_ltt(c):
+    """The live-entry brake from the live tally of its league and strategy family: 'k=<halvings> n=<closed trades>', else None."""
+    try:
+        w = str(c.get("why") or "")
+        fam = "E2" if "sharp price move" in w else "E4" if "game model" in w else "E3"
+        tally = ltt_load().get("tally") or {}
+        lg = {str(c.get("league") or ""), str(canon_league(c.get("league")) or "")}
+        for key, t in sorted(tally.items()):
+            lgk, _, strat = str(key).partition("|")
+            if strat.startswith(fam) and lgk in lg and isinstance(t, dict):
+                tn = max(0, int(t.get("n", 0)))
+                k = min(3, tn // LTT["back_n"]) if (tn >= LTT["back_n"] and float(t.get("net_c", 0.0)) < 0) else 0
+                return f"k={k} n={tn}"
+        return None
+    except Exception:
+        return None
+
+
+def _audit_exit(c, sell, paid_c):
+    """(exit, exit_c, held_c, regret_c, result, net_c): how the bet ended. exit = settle (held to the end), sold, stop (a loss cut), hedged, or open.
+    Prices are cents per contract. regret_c = what holding would have paid minus what the sale paid (needs the sale's backfilled outcome)."""
+    res = c.get("result")
+    if isinstance(sell, dict) and sell.get("result") in ("sold", "hedged"):
+        n = (_audit_num(sell.get("pays")) or 0) * (_audit_num(sell.get("frac")) or 1.0)
+        offer = _audit_num(sell.get("offer"))
+        ex_c = round(100.0 * offer / n, 3) if n > 0 and offer is not None else None
+        held = _audit_num(sell.get("held"))
+        held_c = round(100.0 * held / n, 3) if n > 0 and held is not None else None
+        why = str(sell.get("why") or "").lower()
+        kind = "hedged" if sell.get("result") == "hedged" else "stop" if (why in ("cut loss", "chooser cut") or "stop" in why) else "sold"
+        return (kind, ex_c, held_c, round(held_c - ex_c, 3) if held_c is not None and ex_c is not None else None, res,
+                round(ex_c - paid_c, 3) if ex_c is not None and paid_c is not None else None)
+    if res in ("won", "lost"):
+        return "settle", None, None, None, res, (round((100.0 if res == "won" else 0.0) - paid_c, 3) if paid_c is not None else None)
+    return "open", None, None, None, res, None
+
+
+def audit_row(mode, day, c, sell=None, now=None):
+    """The flat audit row for one panel item (pure apart from cache peeks: no request, no write). None for an item that was not bought."""
+    if not isinstance(c, dict) or c.get("state") not in ("bought", "paper") or not c.get("id"):
+        return None
+    now = time.time() if now is None else now
+    at = c.get("bought_at") or c.get("at")
+    kind = _audit_kind(mode, c)
+    paid_c = _audit_paid_c(c)
+    legs = [l for l in (c.get("legs") or []) if isinstance(l, dict)]
+    prod = lambda key: (math.prod(float(l[key]) for l in legs) if legs and all(_audit_num(l.get(key)) for l in legs) else None)
+    bid, ask, spread, mid, lag = _audit_book(c, at)
+    edge, ex1 = _audit_edge(c, at) if kind == "combo" else ("exempt", 0)
+    cell, ex2 = _audit_cell(c) if kind in ("combo", "single") else ("off", 0)
+    why = c.get("why")
+    why = " | ".join(str(x) for x in why) if isinstance(why, (list, tuple)) else str(why or "")
+    row = {"key": f"{mode}|{day}|{c['id']}", "ts": now, "upd": now, "mode": str(mode).split("#")[0], "day": day, "kind": kind,
+           "league": canon_league(c.get("league") or (league_key(legs[0].get("ticker")) if legs else None)), "legs_n": len(legs),
+           "origin": c.get("origin"), "why": why[:AUDIT["why"]], "bought_at": _audit_num(at), "paid_c": paid_c, "bid": bid, "ask": ask,
+           "spread": spread, "book_lag": lag, "p_model": _audit_num(c.get("chance")), "p_consensus": prod("fair_book"), "p_kalshi": prod("p"),
+           "p_mid": mid, "f_edge": edge, "f_cell": cell, "f_clv": _audit_clv(c, at) if kind in ("combo", "single") else "exempt",
+           "f_ltt": _audit_ltt(c) if kind == "live_entry" else None, "explore": 1 if (ex1 or ex2) else 0}
+    for k, v in zip(AUDIT_OUT, _audit_exit(c, sell, paid_c)):
+        row[k] = v
+    return row
+
+
+def _audit_trim(now):
+    """At most hourly: drop rows past AUDIT["keep"], then anything beyond the newest AUDIT["max_rows"]."""
+    if now - AUDIT_RUN["trim"] < AUDIT["trim_every"]:
+        return
+    AUDIT_RUN["trim"] = now
+    store_x("delete from audit_trail where ts < ?", (now - AUDIT["keep"],))
+    store_x("delete from audit_trail where key in (select key from audit_trail order by ts desc limit -1 offset ?)", (AUDIT["max_rows"],))
+
+
+def audit_trail_pass(now=None, log=console_note):
+    """Write the audit rows for bets first seen bought in the last AUDIT["days"] days, and refresh the outcome of the ones already written.
+    Returns rows written or refreshed. Never raises, never reads a price from the network."""
+    try:
+        if not STORE.get("db") or not audit_trail_on():
+            return 0
+        now = time.time() if now is None else now
+        _panel_table()
+        _audit_table()
+        since = (dt.datetime.now(PACIFIC).date() - dt.timedelta(days=AUDIT["days"])).isoformat()
+        items = []
+        for r in store_rows("select day, mode, body from panel where (mode in ('real','paper','lab') or mode like 'real#%') and day >= ?", (since,)):
+            try:
+                items += [(r["mode"], r["day"], c) for c in json.loads(r["body"]).get("items", [])]
+            except (ValueError, AttributeError, TypeError):
+                continue
+        items = [x for x in items if isinstance(x[2], dict) and x[2].get("state") in ("bought", "paper") and x[2].get("id")]
+        if not items:
+            _audit_trim(now)
+            return 0
+        tks = sorted({t for _m, _d, c in items for t in [_panel_ticker(c)] if t})
+        sells = {}
+        try:
+            for i in range(0, len(tks), 400):
+                part = tks[i:i + 400]
+                for r in store_rows("select ticker, result, why, offer, pays, frac, held, ts from sell_log where result in ('sold','hedged') "
+                                    "and ticker in (" + ",".join("?" * len(part)) + ") order by ts", tuple(part)):
+                    sells[r["ticker"]] = r                      # the latest sale of a ticker stands
+        except Exception:
+            sells = {}
+        have = {r["key"]: tuple(r[k] for k in AUDIT_OUT) for r in
+                store_rows("select key, " + ",".join(AUDIT_OUT) + " from audit_trail where ts >= ?", (now - AUDIT["keep"],))}
+        wrote = new = 0
+        for mode, day, c in items:
+            key = f"{mode}|{day}|{c['id']}"
+            sell = sells.get(_panel_ticker(c))
+            if key in have:
+                out = _audit_exit(c, sell, _audit_paid_c(c))
+                if out == have[key] or wrote >= AUDIT["batch"] * 4:
+                    continue
+                store_x("update audit_trail set upd=?," + ",".join(f"{k}=?" for k in AUDIT_OUT) + " where key=?", (now,) + tuple(out) + (key,))
+                wrote += 1
+                continue
+            if new >= AUDIT["batch"]:
+                continue
+            row = audit_row(mode, day, c, sell, now)
+            if row:
+                store_x("insert or ignore into audit_trail(" + ",".join(AUDIT_COLS) + ") values(" + ",".join("?" * len(AUDIT_COLS)) + ")",
+                        tuple(row[k] for k in AUDIT_COLS))
+                new += 1
+                wrote += 1
+        _audit_trim(now)
+        return wrote
+    except Exception as err:
+        try:
+            log(f"audit trail: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+        return 0
+# ---- end (audit trail)
 
 
 PANEL_FILL_TOL = (0.10, 0.03)   # a ledger row is this panel bet's own when its cost is within max($0.10, 3%) of it
@@ -29788,6 +30092,336 @@ def cell_skip_filter(items, now=None):
     return kept, held
 
 
+# ---- (combo edge) Full auto's combo buys: a longshot floor, a calibrated after-fee edge bar and a de-burst. MONEY, skip-only.
+# Why: the week of 12-11..12-18 bought 25 of 46 pregame combos 6-24h before the start, in bursts a few seconds apart, and every one of the 45
+# settled combos paid more (fees in) than the book-fair chance it was bought on (p_first is the sharp books' devigged chance from attach_fair,
+# the cost is the ledger's cost + fees), so there was no edge after fees. The old bar (combo_cutoff, 95% of fair) accepts about -5% BEFORE fees.
+# ONE kill switch `combo_edge_off` (default False; True, junk or an unreadable settings file = off = exactly the old behaviour):
+#  (a) longshot floor (from the 584-bet study: we lose by WHICH bets, about -42% on prices under 0.30): a combo priced under a floor (0.22 to start,
+#      springing between 0.15 and 0.30 on the decayed return of the cheap combos that settled, real, paper and lab) is left out.
+#  (b) bar: the modeled chance is marked down by a calibration factor (settled hit rate / modeled chance of the candidates AT OR ABOVE the floor in
+#      rank_shadow, one row per candidate and day, weighted so one game counts about once; prior 0.82 = 15.1% hit vs 18.5% modeled; between 0.5 and
+#      1.10, so evidence can loosen it past "model exactly right"), and the combo must then show -allowance or better after the fee. The allowance is a
+#      spring: 2% moved by the realized return of Full auto's real settled combos of that leg count AND the settled shadow candidates (what the held
+#      kinds would have paid), floored at 0, capped at 4%. The share of fair the bar asks for is NEVER more than CEDGE["pct_cap"] (1.12), well inside
+#      the 1.30 over-fair level COMBO_SUSPECT holds, so it is a spring and never a wall.
+#  (c) exploration: a small stable share of would-be-held combos (CEDGE["share"] for the bar, ls_share for the floor, hashed on the leg tickers, the
+#      same stake caps) still goes through, so real outcomes keep arriving and the floor, calibration and allowance can recover on their own.
+#  (d) de-burst: at most CEDGE["burst_n"] pregame combos approved per pass and CEDGE["burst_gap"] seconds between passes that approve combos.
+#      The rest are not approved this pass and are looked at again on fresh prices (a draft is rebuilt every pass).
+# Every held combo is written to the skip record under its own source "combo_edge" with its price / floor or edge / allowance. The skip record only
+# ever gets a closing price (CLV), never a win or a loss, and nothing here reads it back; the held kinds are judged on their outcomes through the
+# settled rank_shadow candidates (the calibration and the allowance's shadow rows) and through the exploration share, which is really bought.
+# Skip-only: never adds, resizes or loosens; Pete's limits, Pause, the daily cap, the manual panel, full-slate and double-down combos, in-game buys and
+# every sale are untouched. Console lines carry counts only, never dollars.
+CEDGE = {"days": 90, "half_life": 21 * 86400, "k_roi": 10.0, "a_prior": 0.02, "a_max": 0.04,
+         "ttl": 300, "stale": 6 * 3600, "burst_n": 3, "burst_gap": 90, "clip_roi": 3.0, "log_gap": 600,
+         "cal_prior": 0.82, "cal_k": 5.0, "cal_min": 0.5, "cal_max": 1.10, "cal_rows": 30000, "pct_cap": 1.12,
+         "share": 0.20, "ls_share": 0.10, "salt": "combo-edge-v1",
+         "ls_start": 0.22, "ls_tight": 0.30, "ls_loose": 0.15, "ls_line": 0.30, "ls_k": 15.0, "ls_roi_tight": -0.30, "ls_roi_loose": 0.10}
+CEDGE_RUN = {"at": 0.0, "good": 0.0, "val": None, "db": None, "last_buy": 0.0, "log_at": {}}
+
+
+def combo_edge_on():
+    """True when the combo edge may act. Kill switch `combo_edge_off`: True/junk/unreadable = off = the old rules."""
+    try:
+        return kill_allows("combo_edge_off") is True
+    except Exception:
+        return False
+
+
+def ce_weight(now, when):
+    """Time-decay weight of one row: 0.5 per half-life of age. 0 for a stamp that is not a finite number."""
+    try:
+        age = max(0.0, float(now) - float(when))
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.5 ** (age / CEDGE["half_life"]) if math.isfinite(age) else 0.0
+
+
+def ce_cal_factor(rows, now):
+    """PURE. rows = [(when, modeled chance, hit 0/1[, weight])] of settled combo candidates at or above the longshot floor -> the factor to multiply a
+    combo's modeled chance by (hit rate / modeled chance). A spring: the audit found about 15.1% actual against 18.5% modeled, so the prior is
+    CEDGE["cal_prior"] (0.82) worth CEDGE["cal_k"] expected hits; the decayed evidence moves it, up as well as down: never below cal_min (0.5) and
+    never above cal_max (1.10), so strong evidence that the model is right (or modest) loosens the bar past 'exactly right'."""
+    hit = exp = 0.0
+    for r in rows or ():
+        try:
+            when, ch, h = r[0], r[1], r[2]
+            ch, h = float(ch), float(h)
+            wt = float(r[3]) if len(r) > 3 else 1.0
+            w = ce_weight(now, when) * wt
+            if not (math.isfinite(ch) and 0 < ch < 1 and h in (0.0, 1.0) and math.isfinite(w) and w > 0):
+                continue
+        except (TypeError, ValueError, IndexError):
+            continue
+        hit += w * h
+        exp += w * ch
+    k = CEDGE["cal_k"]
+    return max(CEDGE["cal_min"], min(CEDGE["cal_max"], (hit + k * CEDGE["cal_prior"]) / (exp + k)))
+
+
+def ce_longshot_floor(rows, now):
+    """PURE. rows = [(when, stake, net)] of settled combos bought below the price line CEDGE["ls_line"] (real, paper and lab: the floor only stops
+    Full auto, so the cheap ones keep arriving as evidence) -> the lowest price (dollars paid per dollar the combo pays) Full auto will pay.
+    A spring: starts at ls_start (0.22), tightens toward ls_tight (0.30) as the decayed, shrunk return of those cheap combos nears ls_roi_tight
+    (-30%), loosens toward ls_loose (0.15) as it nears +10%. No rows = the start. Never a ban: a price at or above the floor always passes."""
+    sw = sr = 0.0
+    for r in rows or ():
+        try:
+            when, stake, net = r
+            stake, net = float(stake), float(net)
+            w = ce_weight(now, when)
+            if not (math.isfinite(stake) and math.isfinite(net) and stake > 0 and w > 0):
+                continue
+            roi = max(-1.0, min(CEDGE["clip_roi"], net / stake))
+        except (TypeError, ValueError):
+            continue
+        sw += w
+        sr += w * roi
+    roi = sr / (sw + CEDGE["ls_k"])
+    if roi >= 0:
+        return CEDGE["ls_start"] - (CEDGE["ls_start"] - CEDGE["ls_loose"]) * min(1.0, roi / CEDGE["ls_roi_loose"])
+    return CEDGE["ls_start"] + (CEDGE["ls_tight"] - CEDGE["ls_start"]) * min(1.0, roi / CEDGE["ls_roi_tight"])
+
+
+def ce_group(n_legs):
+    """The leg-count group the realized return is kept for: '2' or '3+'."""
+    return "2" if n_legs <= 2 else "3+"
+
+
+def ce_allowance(rows, now):
+    """PURE. rows = [(when, stake, net)] of ONE leg-count group's real settled combos (net after fees) -> (allowance, n_eff). The allowance is the
+    share of expected loss (after fees) a combo may show and still be bought: A_PRIOR + the time-decayed mean return shrunk toward 0 by k_roi
+    pseudo-bets, floored at 0 and capped at A_MAX. No rows = A_PRIOR; a clear record of losing = 0; a clear record of winning = up to A_MAX."""
+    sw = sr = 0.0
+    for r in rows or ():
+        try:
+            when, stake, net = r
+            stake, net = float(stake), float(net)
+            w = ce_weight(now, when)
+            if not (math.isfinite(stake) and math.isfinite(net) and stake > 0 and w > 0):
+                continue
+            roi = max(-1.0, min(CEDGE["clip_roi"], net / stake))
+        except (TypeError, ValueError):
+            continue
+        sw += w
+        sr += w * roi
+    r_hat = sr / (sw + CEDGE["k_roi"])
+    return min(CEDGE["a_max"], max(0.0, CEDGE["a_prior"] + r_hat)), sw
+
+
+def rs_cal_rows(since, limit, floor=0.0):
+    """[(ts, modeled chance, hit, net per $1 or None, legs, weight)] of SETTLED combo candidates from rank_shadow at a price of at least `floor`
+    (dollars paid per dollar it pays: 1 / pay_mult), newest first. The table holds a row for every candidate on every pass, so it is cut to ONE row
+    per candidate per day, and each row is weighted 1 / (candidates of that game that day) so one game's correlated combos count about once.
+    The only place outside the recorder that reads rank_shadow (t_rank_shadow F whitelists it by name). Raises when the table cannot be read."""
+    _rs_table()
+    rows = store_rows_strict(
+        "select cand_id, day, game, max(ts) ts, n_legs, chance_model, pay_mult, hit, net_per_dollar from rank_shadow where kind='combo' and n_legs > 1 "
+        "and hit in (0, 1) and chance_model > 0 and pay_mult > 1 and ts >= ? group by day, cand_id order by ts desc limit ?", (since, limit))
+    kept = []
+    for r in rows:                                            # the floor first, so the game weight counts only the candidates that stay (a game's cheap longshots do not dilute its weight)
+        try:
+            if 1.0 / float(r["pay_mult"]) < floor - 1e-12:
+                continue
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+        kept.append(r)
+    per = {}
+    for r in kept:
+        per[(r["day"], r["game"])] = per.get((r["day"], r["game"]), 0) + 1
+    out = []
+    for r in kept:
+        try:
+            net = r["net_per_dollar"]
+            m = 1.0 / per[(r["day"], r["game"])]
+            out.append((r["ts"], float(r["chance_model"]), int(r["hit"]), None if net is None else max(-1.0, min(CEDGE["clip_roi"], float(net))),
+                        int(r["n_legs"]), m))
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+    return out
+
+
+def ce_read(now):
+    """The evidence: the timing log (real auto settled combos for the allowance, cheap settled combos for the floor) and the settled rank_shadow combo candidates (calibration, extra allowance rows). RAISES when it cannot be read (the caller then uses the last good copy for a while, else the strict side)."""
+    _timing_table()
+    since = now - CEDGE["days"] * 86400
+    roi = store_rows_strict("select key, ts, bought_at, stake, pl_real from timing_log where mode='real' and auto=1 and kind='combo' "
+                            "and result in ('won','lost') and pl_real is not null and stake > 0 and ts >= ?", (since,))
+    legs = {}
+    days = [str(r["key"]).split("|", 2)[1] for r in roi if str(r["key"]).count("|") >= 2]
+    if days:
+        for p in store_rows_strict("select day, mode, body from panel where mode like 'real%' and day >= ?", (min(days),)):
+            try:
+                for c in json.loads(p["body"]).get("items", []):
+                    if isinstance(c, dict) and c.get("id") and c.get("legs"):
+                        legs[(p["mode"], p["day"], c["id"])] = len(c["legs"])
+            except (ValueError, AttributeError, TypeError):
+                continue
+    by = {"2": [], "3+": []}
+    for r in roi:
+        parts = str(r["key"]).split("|", 2)
+        n = legs.get(tuple(parts)) if len(parts) == 3 else None
+        if n:
+            by[ce_group(n)].append((r["bought_at"] or r["ts"], r["stake"], r["pl_real"]))
+    cheap = [(r["bought_at"] or r["ts"], r["stake"], r["pl_real"] if r["pl_real"] is not None else r["pl"]) for r in store_rows_strict(
+        "select ts, bought_at, stake, pl, pl_real from timing_log where kind='combo' and live=0 and result in ('won','lost') and stake > 0 "
+        "and p_buy > 0 and p_buy < ? and coalesce(pl_real, pl) is not null and ts >= ?", (CEDGE["ls_line"], since))]
+    floor = ce_longshot_floor(cheap, now)
+    cal, shadow = [], {"2": [], "3+": []}
+    try:                                                      # the shadow evidence is optional: unreadable = the prior factor, no extra allowance rows
+        for ts, ch, hit, net, n, w in rs_cal_rows(since, CEDGE["cal_rows"], floor):
+            cal.append((ts, ch, hit, w))                      # only candidates the floor lets through (the cheap longshots drive the overconfidence)
+            if net is not None:
+                shadow[ce_group(n)].append((ts, w, net * w))  # held or not, a settled candidate shows whether that kind of combo would have paid
+    except Exception:
+        cal, shadow = [], {"2": [], "3+": []}
+    return {"allow": {g: ce_allowance(v + shadow[g], now)[0] for g, v in by.items()},
+            "cal": ce_cal_factor(cal, now), "floor": floor}
+
+
+def ce_table(now=None):
+    """The evidence ({"allow": {"2": a, "3+": a}, "cal": chance factor, "floor": longshot price floor}), cached CEDGE["ttl"] seconds; the last good copy for CEDGE["stale"] when a read fails; else None."""
+    now = time.time() if now is None else now
+    db = id(STORE.get("db"))
+    ok = CEDGE_RUN["val"] is not None and CEDGE_RUN["db"] == db
+    if ok and now - CEDGE_RUN["at"] < CEDGE["ttl"]:
+        return CEDGE_RUN["val"]
+    try:
+        if not STORE.get("db"):
+            raise ValueError("no history")
+        val = ce_read(now)
+        CEDGE_RUN.update(at=now, good=now, val=val, db=db)
+        return val
+    except Exception:
+        if ok and now - CEDGE_RUN["good"] < CEDGE["stale"]:
+            CEDGE_RUN["at"] = now - CEDGE["ttl"] + 60            # try again in a minute
+            return CEDGE_RUN["val"]
+        return None
+
+
+def ce_exempt(c):
+    """A bet the combo edge never touches: not a combo, full-slate and double-down combos (own EV gates), anything under way."""
+    return c.get("kind") != "combo" or bool(c.get("fullslate") or c.get("doubledown") or c.get("live"))
+
+
+def ce_through(c, kind):
+    """PURE. True when this combo is in the small stable share of would-be-held combos that still goes through (CEDGE["share"] for the bar,
+    CEDGE["ls_share"] for the longshot floor), so the evidence the bar and the floor learn from keeps arriving (same idea as the cell skip's share).
+    Hashed on the combo's leg tickers, so one combo gets one answer every pass. No readable identity = not through."""
+    try:
+        cid = cell_bet_key(c)
+        if not cid:
+            return False
+        h = int(hashlib.sha256(f"{CEDGE['salt']}|{kind}|{cid}".encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+        return h < CEDGE["ls_share" if kind == "longshot" else "share"]
+    except Exception:
+        return False
+
+
+def ce_required_pct(p, allow, cal):
+    """PURE. The least share of the modeled fair price a combo at price `p` must be offered at to show at least -allow expected return after the
+    fee, with the modeled chance marked down by `cal`: (1 - allow) * (1 + fee) / cal. A spring, not a wall: never asked for more than
+    CEDGE["pct_cap"] (1.12), well inside the 1.30 over-fair level COMBO_SUSPECT already holds, so a thin or prior-only calibration cannot ban combos."""
+    need = (1.0 - allow) * (1.0 + FEE_RATE * (1.0 - p)) / cal
+    return min(CEDGE["pct_cap"], need)
+
+
+def combo_edge_filter(items, now=None):
+    """(kept, held): `items` minus the pregame combos the longshot floor or the edge bar leaves out, apart from the stable share that goes through
+    (ce_through). held = [(item, why, setting numbers)]. Skip-only: same order, never adds. Switch off or unreadable = every item kept. Unreadable
+    evidence = the prior allowance, calibration and floor; a combo whose own numbers cannot be read is left out (fail closed). Never raises."""
+    try:
+        if not combo_edge_on():
+            return list(items), []
+        now = time.time() if now is None else now
+        tab = ce_table(now)
+    except Exception:
+        return list(items), []
+    kept, held = [], []
+    for c in items:
+        try:
+            if ce_exempt(c):
+                kept.append(c)
+                continue
+            bucket, _h = timing_bucket(c.get("kick"), now, False)
+            if bucket == "live":
+                kept.append(c)
+                continue
+            chance, pct = float(c["chance"]), float(c["pct"])
+            if not (math.isfinite(chance) and math.isfinite(pct) and 0 < chance < 1 and pct > 0):
+                raise ValueError("unreadable chance or price")
+            p = chance / pct                                       # the price per dollar of payout the plan expects to pay
+            g = ce_group(len(c.get("legs") or []))
+            allow = tab["allow"][g] if tab else CEDGE["a_prior"]
+            floor = tab["floor"] if tab else CEDGE["ls_start"]
+            cal = tab["cal"] if tab else CEDGE["cal_prior"]
+            if p < floor - 1e-12:                                  # a cheap longshot: the study found these lose most (the 3+ leg and NFL/NCAAF combos are mostly this)
+                if ce_through(c, "longshot"):
+                    kept.append(c)
+                else:
+                    held.append((c, "combo edge: longshot", {"price": round(p, 4), "floor": round(floor, 4)}))
+                continue
+            need = ce_required_pct(p, allow, cal)
+            if pct < need - 1e-12:
+                if ce_through(c, "bar"):
+                    kept.append(c)
+                else:
+                    edge = pct * cal / (1 + FEE_RATE * (1 - p)) - 1 if p < 1 else -1.0   # expected return per dollar paid: the modeled chance marked down, fee in
+                    held.append((c, "combo edge: bar", {"legs": g, "edge": round(edge, 4), "allow": round(allow, 4), "cal": round(cal, 3), "need": round(need, 3)}))
+                continue
+            kept.append(c)
+        except Exception:
+            held.append((c, "combo edge: unreadable", {}))
+    return kept, held
+
+
+def ce_log_due(key, now):
+    """True at most once per CEDGE["log_gap"] seconds per `key` (keeps the console quiet: the pass runs every minute)."""
+    last = CEDGE_RUN["log_at"]
+    if now - last.get(key, 0.0) < CEDGE["log_gap"]:
+        return False
+    last[key] = now
+    return True
+
+
+def combo_deburst(items, ids, own, now, log=print):
+    """`ids` with at most CEDGE["burst_n"] pregame combos, and none at all inside CEDGE["burst_gap"] seconds of the last pass that approved some.
+    The leftovers are NOT written as skips: they are simply not approved this pass (a draft is rebuilt every pass, so they are looked at again on fresh prices). Remove-only, never raises
+    (an error or the switch off = `ids` as given)."""
+    try:
+        if not combo_edge_on():
+            return ids
+        byid = {c["id"]: c for c in items}
+        room = CEDGE["burst_n"] if now - CEDGE_RUN["last_buy"] >= CEDGE["burst_gap"] else 0
+        keep, waits = [], 0
+        for i in ids:
+            c = byid.get(i)
+            if c is None or ce_exempt(c):
+                keep.append(i)
+            elif room > 0:
+                keep.append(i)
+                room -= 1
+            else:
+                waits += 1
+                own.pop(i, None)
+        if waits and ce_log_due("burst", now):
+            log(f"full auto combo edge: {waits} combo{'' if waits == 1 else 's'} spaced out to a later pass")
+        return keep
+    except Exception:
+        return ids
+
+
+def combo_deburst_commit(items, ids, now):
+    """Remember when a pass approved pregame combos (called just before the approve; the gap is measured from here)."""
+    try:
+        if combo_edge_on() and any(not ce_exempt(c) for c in items if c["id"] in ids):
+            CEDGE_RUN["last_buy"] = now
+    except Exception:
+        pass
+
+
 FA_HEDGE_RESERVE = 0.10   # (hedge budget) the share of Full auto's daily cap kept back from NEW entries so a hedge is never crowded out by earlier buys; only a hedge may use it
 
 
@@ -29826,11 +30460,95 @@ def _fa_at_day(r):
         return None
 
 
+_FA_UNSTAMPED_KEEP_DAYS = 60                   # a remembered unstamped hedge row is forgotten after this many days (long after the log trim has dropped it)
+
+
+def _fa_unstamped_path():
+    return SELL_LOG + ".unstamped"
+
+
+def _fa_unstamped_load():
+    """{row key: "DAY@WALLCLOCK#COUNT" (panel day first counted, real time written, identical lines then)} for hedge rows whose "at" stamp cannot be read. A missing, unreadable or damaged file
+    is an empty map (every such row is then counted as first seen today: the conservative side, and the file heals on the next write)."""
+    try:
+        with open(_fa_unstamped_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return {str(k): v for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+_FA_UNSTAMPED_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})@([0-9]+(?:\.[0-9]+)?)#([0-9]+)$")
+_FA_SOFT_CACHE_S = 60.0                                # how long an answer is kept when the memory file cannot be written
+_FA_UNSAVED = set()                                    # keys whose recorded (lowered, or gone-from-the-log) count could not be saved: the file still holds the older, higher count, so they count as first seen today until a save succeeds. "*" = a scan ended early (fail closed) without recording anything: every key counts today until a save succeeds. Shared by the watcher's engine copies; lost on restart
+_FA_SCAN_SOFT = [False]                                # set by _fa_hedge_scan: the answer is sound but the memory file could not be written
+
+
+def _fa_unstamped_key(line):
+    """Memory key of an unstamped hedge row: a hash of the row's text ONLY. Identical damaged lines share one key (their count is kept in the
+    value), so a line's key never depends on its position in the log: a trim that shifts positions cannot hand an old line's day to another."""
+    return hashlib.sha1(line.strip().encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _fa_unstamped_val(day, n, now=None):
+    """The memory value: panel day first seen, the real wall-clock time it was written, and how many identical lines were in the log then."""
+    return "%s@%.0f#%d" % (day, time.time() if now is None else now, int(n))
+
+
+def _fa_unstamped_parse(v, day, now=None):
+    """(first-seen day, count) when the stored value is trustworthy for AGEING a row out, else None (the caller then treats the row as first seen today,
+    the conservative side). Trusted only when: a string of the form DAY@EPOCH#COUNT; DAY a real date no later than `day` and no more than
+    `_FA_UNSTAMPED_KEEP_DAYS` back; EPOCH a finite wall-clock time not in the future whose panel day is also earlier than `day` or equal to the stored day
+    (a stored day that the real clock does not back up is not believed); COUNT at least 1. Anything else ("", "0", a number, a wrong date) is None."""
+    try:
+        m = _FA_UNSTAMPED_RE.match(v) if isinstance(v, str) else None
+        if not m:
+            return None
+        d, ep, n = m.group(1), float(m.group(2)), int(m.group(3))
+        dd, today = dt.date.fromisoformat(d), dt.date.fromisoformat(day)
+        if n < 1 or not math.isfinite(ep) or ep > (time.time() if now is None else now) + 3600:
+            return None
+        if dd > today or dd < today - dt.timedelta(days=_FA_UNSTAMPED_KEEP_DAYS):
+            return None
+        if dd < today and _panel_day(ep) >= day:           # the wall clock says it was written today: the stored earlier day is not believed
+            return None
+        return d, n
+    except Exception:
+        return None
+
+
+def _fa_unstamped_save(mem, keep, day):
+    """Write the map atomically, keeping only entries still in `keep` (the keys of the rows now in the log): a key whose lines have left the log is
+    forgotten at once, so an identical line written later cannot inherit its day. True when written. Never raises."""
+    try:
+        out = {k: v for k, v in mem.items() if k in keep}
+        tmp = _fa_unstamped_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(out, f)
+        os.replace(tmp, _fa_unstamped_path())
+        return True
+    except Exception:
+        return False
+
+
 def _fa_hedge_scan(day, fallback, cap_now=None):
+    """`_fa_hedge_scan_body`, plus: a scan that ended early (fail closed or an error) never recorded the lowered copy counts, so the stale higher counts
+    in the memory file could later hide a new identical line. Mark that ("*") whenever a memory file exists; the next scan that saves clears it."""
+    r = _fa_hedge_scan_body(day, fallback, cap_now)
+    try:
+        if r[1] and os.path.exists(_fa_unstamped_path()):
+            _FA_UNSAVED.add("*")
+    except Exception:
+        _FA_UNSAVED.add("*")
+    return r
+
+
+def _fa_hedge_scan_body(day, fallback, cap_now=None):
     """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
     their whole cost counts): the per-game chooser's hedge and the old auto-hedge. `cap_now` is the hedge cap the caller already read (a no-cost row counts at it;
-    none given: read it here). A hedge row whose "at" is missing or not a number cannot be placed on a day, so it counts as TODAY's (conservative); a
-    non-hedge row with such a stamp is just skipped. Counted once per combo (the larger of its rows, so a second 'check'
+    none given: read it here). A hedge row whose "at" is missing or not a number cannot be placed on a day, so it counts on the FIRST day it is seen
+    (remembered in `SELL_LOG + ".unstamped"`, keyed by the row's text) and is not counted on any later day; if that memory cannot be read it counts as
+    today's (conservative); a non-hedge row with such a stamp is just skipped. Counted once per combo (the larger of its rows, so a second 'check'
     row for the same hedge never doubles it). A row with no recorded cost counts as the hedge cap. It only ever ADDS to Full auto's spent-today
     (a hedge counts against the daily cap the way a new bet does). An unreadable log or row returns `fallback` (the whole cap: no room), never 0.
     A missing log is no hedges. Never raises. Returns (dollars, unreadable, cacheable): `unreadable` is True when the number is the fail-closed fallback, so a
@@ -29841,7 +30559,26 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
             cap_now = hedge_cap_now()
         by, anon, pending = {}, 0.0, False
         by_real, anon_real = {}, 0.0                     # the same sums over rows that RECORDED a cost (no stand-in at the hedge cap)
+        mem, occ, keys, changed, unst, lowered = None, {}, set(), False, [], set()   # the first-seen memory of unstamped hedge rows (loaded only when one turns up)
         _FA_SCAN_STANDIN[0] = 0.0
+        _FA_SCAN_SOFT[0] = False
+
+        def _add(r):                                     # count one hedge row; True when its cost is unusable (fail closed)
+            nonlocal anon, anon_real
+            cost = _chn(r.get("hedge_cost"))
+            priced = cost is not None
+            cost = cap_now if cost is None else cost
+            if not (isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0):
+                return True
+            if r.get("ticker"):
+                by[r["ticker"]] = max(by.get(r["ticker"], 0.0), float(cost))
+                if priced:
+                    by_real[r["ticker"]] = max(by_real.get(r["ticker"], 0.0), float(cost))
+            else:
+                anon += float(cost)
+                if priced:
+                    anon_real += float(cost)
+            return False
         with open(SELL_LOG, encoding="utf-8", errors="replace") as f:     # a stray bad byte becomes a bad line below, never a frozen cap
             for line in f:
                 if not line.strip():
@@ -29868,25 +30605,51 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
                     continue
                 rday = _fa_at_day(r)
                 if rday is not None and rday != day:
-                    continue                             # (an unreadable stamp falls through: counted as today's)
-                cost = _chn(r.get("hedge_cost"))
-                priced = cost is not None
-                cost = cap_now if cost is None else cost
-                if not (isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0):
+                    continue
+                if rday is None:                         # (post-189 follow-up) an unreadable stamp is counted on the FIRST day it is seen, then ages out
+                    k = _fa_unstamped_key(line)
+                    occ[k] = occ.get(k, 0) + 1
+                    unst.append((k, r))                  # decided after the whole log is read (needs how many identical lines there are)
+                    continue
+                if _add(r):
                     return float(fallback), True, True
-                if r.get("ticker"):
-                    by[r["ticker"]] = max(by.get(r["ticker"], 0.0), float(cost))
-                    if priced:
-                        by_real[r["ticker"]] = max(by_real.get(r["ticker"], 0.0), float(cost))
-                else:
-                    anon += float(cost)
-                    if priced:
-                        anon_real += float(cost)
         if pending:                                      # a bad line at the end could be today's: no room
             return float(fallback), True, True
+        if unst:
+            mem = _fa_unstamped_load()
+            now_ = time.time()
+            for k, n in occ.items():
+                keys.add(k)
+                v = _fa_unstamped_parse(mem.get(k), day, now_)
+                if v is None or n > v[1] or k in _FA_UNSAVED or "*" in _FA_UNSAVED:  # untrusted, MORE identical lines than before (a new one), or a lowered count that never reached the file (the stale count could hide a new copy): every copy counts today
+                    mem[k] = _fa_unstamped_val(day, n, now_)
+                    changed = True
+                    occ[k] = -n
+                    continue
+                if v[0] == day:
+                    occ[k] = -n                                # first seen today: counts today
+                if n < v[1]:                                   # fewer lines than before (a trim): keep its day, record the lower count
+                    mem[k] = mem[k].rsplit("#", 1)[0] + "#%d" % n
+                    lowered.add(k)
+                    changed = True
+            for k, r in unst:
+                if occ[k] < 0 and _add(r):
+                    return float(fallback), True, True
+        elif os.path.exists(_fa_unstamped_path()):         # no unstamped row left in the log: forget every remembered key at once (a later identical line starts fresh)
+            mem = _fa_unstamped_load()
+            if mem or _FA_UNSAVED:
+                changed = True
         total = round(sum(by.values()) + anon, 2)
+        saved = True
+        if mem is not None and (changed or any(k not in keys for k in mem)):
+            saved = _fa_unstamped_save(mem, keys, day)
+            _FA_SCAN_SOFT[0] = not saved
+            if saved:
+                _FA_UNSAVED.clear()                        # the file now holds every recorded count
+            else:
+                _FA_UNSAVED.update(lowered | {k for k in mem if k not in keys})   # lowered or gone from the log: keep treating these as first seen today until a save succeeds
         _FA_SCAN_STANDIN[0] = round(max(0.0, total - (sum(by_real.values()) + anon_real)), 2)   # DISPLAY ONLY: what unpriced rows add at the hedge cap
-        return total, False, True
+        return total, False, saved                       # (a failed memory write is counted as today's and cached ~60 s only, so it is retried)
     except Exception:
         return float(fallback), True, False
 
@@ -29913,13 +30676,16 @@ def _fa_hedge_spend_read3(day, fallback):
                 return 0.0, False, 0.0
             key = (day, st.st_mtime_ns, st.st_size, cap_now, round(float(fallback), 2))
             c = _FA_HEDGE_SPEND
-            if c["key"] == key:
+            if c["key"] == key and time.time() < c.get("until", float("inf")):
                 return c["val"], bool(c.get("bad")), c.get("standin", 0.0)
             _FA_SCAN_STANDIN[0] = 0.0
             val, bad, cacheable = _fa_hedge_scan(day, fallback, cap_now)
             standin = 0.0 if bad else _FA_SCAN_STANDIN[0]
             if cacheable:
                 c["key"], c["val"], c["bad"], c["standin"] = key, val, bad, standin
+                c.pop("until", None)
+            elif _FA_SCAN_SOFT[0] and not bad:               # sound answer, memory file unwritable: remember it for a short while only (then retry the write)
+                c["key"], c["val"], c["bad"], c["standin"], c["until"] = key, val, bad, standin, time.time() + _FA_SOFT_CACHE_S
             return val, bad, standin
     except Exception:
         return float(fallback), True, 0.0
@@ -30210,6 +30976,15 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
             log(f"full auto cell skip: left out {len(cheld)} bet{'' if len(cheld) == 1 else 's'} from a losing cell")
     except Exception as err:                              # cannot happen (the filter never raises); if it does, approve nothing this pass
         log("full auto cell skip: nothing approved:", type(err).__name__, err)
+        return None
+    try:                                                  # (combo edge) skip-only: a pregame combo under the after-fee edge bar, or in a window this league's closing price says to wait out
+        items, eheld = combo_edge_filter(items, now)
+        for c, why, sv in eheld:                          # record-only (learning data): why, with the numbers in force
+            _skipl_edge(c, real.get("at"), why, sv, now=now)
+        if eheld and not quiet and ce_log_due("held", now):
+            log(f"full auto combo edge: left out {len(eheld)} combo{'' if len(eheld) == 1 else 's'} (longshot or under the edge bar)")
+    except Exception as err:                              # cannot happen (the filter never raises); if it does, approve nothing this pass
+        log("full auto combo edge: nothing approved:", type(err).__name__, err)
         return None
     if TIMING_LIVE and fal_on(st):                        # (step 8) a bet buy timing skipped is skipped for the whole panel day, in every later window (live too)
         try:
@@ -30566,6 +31341,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
     ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
+    ids = combo_deburst(items, ids, own, now, log)       # (combo edge) at most a few pregame combos a pass, spaced apart; the rest wait, unwritten, for a fresh price
     if feed and not dropped and off is not None:        # the veto can fail open (its write or its numbers fail): compare again with the windows really skipped
         try:
             sk2 = timing_skip_windows(st) | set(CLV_RUN.get("used") or ())
@@ -30617,6 +31393,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     fa_slot_taken(items, ids, book, v["open"], day, now, log)     # (#145) evidence for the open-bet limit; never blocks the buy
     if skipped:
         fa_slot_skips(skipped, caut["level"], {"room": room, "free": free}, v["open"] + len(ids), real, now)
+    combo_deburst_commit(items, ids, now)
     if status == "draft":
         ok, msg = panel_approve(ids, "all", at=real.get("at"), stakes=own or None)
     else:
@@ -31567,7 +32344,7 @@ FAL_NOT_WIRED = (
     ("Combo practice trader", "display only; it has no pass mark yet"),
     ("Signal practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("Ranking practice run", "paper only: it has no pass mark of its own yet; the one full-auto number that reads its settled combo rows is the combo edge calibration and recovery evidence (rs_cal_rows)"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate allocation practice run", "paper only: nothing uses it unless the Weekly slate feed switch (off by default) is on, and then only in a league whose practice slate has clearly beaten what was really bought"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
@@ -32066,7 +32843,7 @@ def _timing_share_alert(now, log):
 # or thin data means no veto (today's behaviour). ON by default (state key clv_veto; only an explicit False turns it off); Freeze
 # ("clv") and the switch both mean "no veto". "live" is never vetoed. Skipped bets are written down like timing skips, so a veto is
 # not a delay: the bet is not bought later that day.
-CLV_VETO = {"min_n": 40, "min_days": 42, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05, "fresh_days": 21}
+CLV_VETO = {"min_n": 40, "min_days": 28, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05, "fresh_days": 21}
 CLV_RUN = {"at": 0.0, "key": None, "val": set(), "noted": set(), "day": None, "used": set()}
 
 
@@ -35560,7 +36337,7 @@ def _ap_reset_say(out, whole):
 # value to clamp, nothing to undo or freeze, and cannot loosen anything (it can only ever say "skip a window"). It uses the shared
 # gate's own pieces (min sample, older 70% picks / newest 30% agrees, bootstrap low end above zero) and waits for the timing data
 # to span FAL_TIMING["min_days"] (Pete's plan: 6 to 8 weeks of timing data before any step). Unreadable data = no proposal.
-FAL_TIMING = {"min_n": 40, "min_days": 42, "days": 120, "bad_rows": 3, "bad_share": 0.05,
+FAL_TIMING = {"min_n": 40, "min_days": 28, "days": 120, "bad_rows": 3, "bad_share": 0.05,
               "max_skipped": 2,          # (#793) at most 2 of the 4 buy windows are ever skipped at once (a third needs Pete)
               "share_days": 7, "share_alert": 0.25, "share_min": 8}   # (#793) alert when the filter would skip over 25% of the last 7 days' buys (8+ bets seen)
 TIMING_BAD = {"n": 0, "seen": 0, "at": 0.0}
@@ -44381,6 +45158,9 @@ def chooser_did_note(rec):
     Never raises, never a network or database call."""
     try:
         res = rec.get("result")
+        if res == "hedge check" and rec.get("why") == "chooser hedge" and chooser_on() and not ROLE_BACKUP:
+            _chooser_hedge_unknown_note(rec)             # (post-189 follow-up) a hedge of unknown fill leaves one evidence row, marked unknown
+            return
         if res not in ("sold", "hedged", "doubled") or not chooser_on() or ROLE_BACKUP:
             return
         t, now = rec.get("ticker"), time.time()
@@ -44432,6 +45212,22 @@ def chooser_did_note(rec):
                 hold_veto_note(row, rec)           # (hold-veto PR 1) record-only: this rule sale against holding; the sale already went out and nothing reads this back
             except Exception:
                 pass
+    except Exception:
+        pass
+
+
+def _chooser_hedge_unknown_note(rec):
+    """(post-189 follow-up) The chooser's own hedge went out but its fill count is unknown ('hedge check'). Writes ONE row (forced) so the
+    attempt is on record, marked unknown: kind "hedge_unknown", not "combo", acted 0, no win chance, no price value. Every gate, posterior and
+    report reads only kind 'combo' rows (and the acted=1 counts and the trial budget read acted/source), so this row feeds NONE of them: it can
+    neither open a gate nor change a spend count (the hedge's cost is already counted by the 'hedge check' row itself). Never raises, no network."""
+    try:
+        t, now = rec.get("ticker"), time.time()
+        if not t:
+            return
+        row = {"ts": now, "ticker": t, "kind": "hedge_unknown", "side": "yes", "league": ((rec.get("chooser") or {}).get("league") if isinstance(rec.get("chooser"), dict) else None) or "",
+               "would_do": "HEDGE", "rules_did": "HOLD", "reason": "hedge fill unknown (marked for a look)", "live": int(bool(rec.get("live"))), "acted": 0}
+        _chooser_put("rows", row, ("hu", t), now, force=True)
     except Exception:
         pass
 
@@ -62474,8 +63270,13 @@ LTT = {"every": 5.0, "flag_every": 5.0, "rest_secs": 45.0, "margin_c": 3.0, "tic
        "market_max": 2, "game_max": 3, "spend_pct": 0.10, "spend_hard": 0.25, "open_pct": 0.20, "week_pct": 0.10, "week_max": 25, "week": 7 * 86400.0,
        "stake_pct": 0.01, "stake_max": 5.0, "stale_up_c": 2, "stale_down_c": 3, "stop_c": 15.0, "retry_s": 30.0, "min_n": 20, "min_games": 3,
        "back_n": 30, "strict_n": 200, "strict_games": 30, "strict_p": 0.95, "salt": "lte-explore-v1", "keep_days": 14, "ev_ttl": 120.0,
-       "doubt_wait": 6 * 3600.0, "chk_reads": 5, "chk_wait": 900.0, "scan_tries": 3, "file": None, "threads": [], "stop": None}
-LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "errors": 0, "err_by": {}, "last": 0.0, "bad_logged": False, "pend": {}}
+       "doubt_wait": 6 * 3600.0, "chk_reads": 5, "chk_wait": 900.0, "scan_tries": 3, "file": None, "threads": [], "stop": None,
+       # (spring, kill switch `ltt_spring_off`) the live brake window, the stop's confirmation and ladder, the entry spread cap, the cooldowns
+       "brake_n": 12, "brake_s": 3 * 86400.0, "brake_per": 3.0, "brake_max": 3.0, "explore_frac": 0.03, "entry_spread_c": 4.0, "book_age": 3,
+       "stop_need": 2, "stop_gap": 3.5, "stop_spread_c": 5.0, "stop_wait_s": 20.0, "stop_deep_c": 30.0, "stop_retry_s": 6.0, "step_wait": 2.0,
+       "pass_min_spread_c": 3, "step_down_c": 2, "step_max_c": 4, "cd_base": 300.0, "cd_per_loss": 2400.0, "cd_cap": 3600.0, "cd_day_cap": 7200.0,
+       "unf_base": 60.0, "unf_cap": 600.0, "unf_window": 1800.0, "regret_every": 300.0, "regret_days": 12}
+LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "stops": {}, "regret_at": 0.0, "errors": 0, "err_by": {}, "last": 0.0, "bad_logged": False, "pend": {}}
 LTT_LOCK = threading.Lock()          # guards ONLY the small state file's read-change-write; never held across a Kalshi call
 LTT_FILE = os.path.join(HERE, "combo_live_trade.json")
 
@@ -62526,7 +63327,87 @@ def sz_lerp(lo, span, scale):
     return lo + span * max(SZ["hard_min"], min(1.0, float(scale)))
 
 
-def ltt_scale(ev, tally=None):
+def ltt_spring_on():
+    """The kill switch `ltt_spring_off` is clean (default False = on). Killed, junk, an unreadable settings file and the backup copy all read False = the old behaviour
+    (halving per 30 closed trades, a one-try IOC stop, no cooldowns). Re-read at most every few seconds. Never raises."""
+    try:
+        return bool(lv_flag("ltt_spring_off")) and not ROLE_BACKUP
+    except Exception:
+        return False
+
+
+def _ltt_recent(t, now):
+    """PURE. The closed live trades that move the brake, [(ts, pl_c), ...], newest `brake_n` inside the `brake_s` window. A tally with no `recent` list (written
+    before the spring) is read once as its totals: its losses and wins, no time decay, until a new close seeds the list."""
+    rec = (t or {}).get("recent")
+    if isinstance(rec, list):
+        out = []
+        for e in rec:
+            try:
+                if now - float(e[0]) <= LTT["brake_s"]:
+                    out.append((float(e[0]), float(e[1])))
+            except Exception:
+                continue
+        return out[-LTT["brake_n"]:]
+    return _ltt_seed(t, now)
+
+
+def _ltt_seed(t, now):
+    """PURE. A pre-spring tally's totals as a short list of closes (every close at `now`), only while its net is negative (a winning record needs no brake):
+    wins at +1c, the losses sharing the rest of the net, so the sum stays the tally's net. Never raises."""
+    try:
+        n, w, net = int((t or {}).get("n", 0)), int((t or {}).get("wins", 0)), float((t or {}).get("net_c", 0.0))
+        w = max(0, min(w, n))
+        l = n - w
+        if l < 1 or net >= 0:
+            return []
+        out = [(now, 1.0)] * w + [(now, (net - w * 1.0) / l)] * l
+        return out[-LTT["brake_n"]:]
+    except Exception:
+        return []
+
+
+def ltt_brake_k(tally=None, now=None, pool=None):
+    """PURE. How many halvings the live record asks of one (league, strategy) RIGHT NOW, as a smooth number in [0, brake_max]: over the recent closed live trades
+    (this league's own, and the pool of every league on the same strategy; the larger one counts) the losses beat the wins by 3 per halving, and only while the net
+    is below zero. So the 8th straight stopped-out trade is already about 2.7 halvings, a win takes some of it back, and trades older than `brake_s` (3 days) fall
+    out, so the brake relaxes by itself. Never switches anything off: the caller's own floor stays. 0.0 on any trouble."""
+    try:
+        now = time.time() if now is None else now
+        ks = []
+        for src in (tally, pool):
+            rec = _ltt_recent(src, now)
+            if not rec:
+                continue
+            wins = sum(1 for _t, c in rec if c > 0)
+            loss = sum(1 for _t, c in rec if c < 0)
+            net = sum(c for _t, c in rec)
+            ks.append(max(0.0, (loss - wins) / LTT["brake_per"]) if net < 0 else 0.0)
+        return min(LTT["brake_max"], max(ks)) if ks else 0.0
+    except Exception:
+        return 0.0
+
+
+def ltt_pool_tally(d, strat):
+    """The live closes of every league on one strategy as one tally-shaped dict {"recent": [...], "n", "wins", "net_c"} (the pooled evidence: 8 of 8 across two
+    leagues is one record). Never raises; {} on trouble."""
+    try:
+        out = {"recent": [], "n": 0, "wins": 0, "net_c": 0.0}
+        now = time.time()
+        for key, t in (d.get("tally") or {}).items():
+            if str(key).split("|", 1)[-1] != strat:
+                continue
+            out["recent"] += [list(e) for e in _ltt_recent(t, now)]
+            out["n"] += int(t.get("n", 0))
+            out["wins"] += int(t.get("wins", 0))
+            out["net_c"] += float(t.get("net_c", 0.0))
+        out["recent"].sort(key=lambda e: e[0])
+        return out
+    except Exception:
+        return {}
+
+
+def ltt_scale(ev, tally=None, spring=False, pool=None, now=None):
     """PURE. (scale, halvings) for one (league, strategy): the shadow record's wins and the live tally's wins (each live trade counts `live_w` times: real
     fills outrank the shadow) go through sz_scale; a mean net under the margin shrinks it smoothly (down to a fifth at -margin or worse); while the live
     tally's average net is below zero it is halved once per `back_n` closed trades (at most 3 times), never under hard_min. None when `ev` is missing
@@ -62542,14 +63423,17 @@ def ltt_scale(ev, tally=None):
         sc = sz_scale(min(wins, n) + SZ["live_w"] * tw, n + SZ["live_w"] * tn)
         m = LTT["margin_c"]
         sc *= max(0.2, min(1.0, (float(ev["mean_c"]) + m) / (2.0 * m)))
-        k = (tn // LTT["back_n"]) if (tn >= LTT["back_n"] and float(t.get("net_c", 0.0)) < 0) else 0
-        k = min(k, 3)
+        if spring:
+            k = ltt_brake_k(tally, now, pool)                  # per closed trade, pooled per strategy, recovering; the hard_min floor below is the exploration floor
+        else:
+            k = (tn // LTT["back_n"]) if (tn >= LTT["back_n"] and float(t.get("net_c", 0.0)) < 0) else 0
+            k = min(k, 3)
         return max(SZ["hard_min"], min(1.0, sc / (2.0 ** k))), k
     except Exception:
         return None
 
 
-def ltt_slice(ev, tally=None):
+def ltt_slice(ev, tally=None, spring=False, pool=None, now=None):
     """PURE. (fraction of nominations taken, scale) with sizing ON: a small share from day one that grows with the scale (5% floor, 50% on evidence alone),
     1.0 only on the same strict gate as before. Never 0 while a usable record can be read. (0.0, None) when there is no usable record: missing, thin
     (under min_n signals from min_games games: that is no evidence at all, not a small amount), refuted (30+ signals with a negative mean) or a mean net
@@ -62560,7 +63444,7 @@ def ltt_slice(ev, tally=None):
             return 0.0, None
     except Exception:
         return 0.0, None
-    sc = ltt_scale(ev, tally)
+    sc = ltt_scale(ev, tally, spring, pool, now)
     if sc is None:
         return 0.0, None
     scale = sc[0]
@@ -62757,7 +63641,7 @@ def ltt_evidence(league, strat, now=None):
     return ev
 
 
-def ltt_fraction(ev, tally=None):
+def ltt_fraction(ev, tally=None, spring=False, pool=None, now=None):
     """PURE. The live fraction for one (league, strategy): 0 when the evidence is missing, thin (under min_n signals from min_games games), refuted, or
     its mean net is under the margin; else the graduated chooser's own curve (10% start, up to 50% on P(net > 0) and n), halved once per 30 closed
     live trades while the live tally's average net is below zero; 1.0 only on the strict gate (n, games, P and twice the margin, live tally not
@@ -62770,6 +63654,9 @@ def ltt_fraction(ev, tally=None):
                 and tn >= LTT["back_n"] and tnet >= 0):
             return 1.0
         frac, _k = chooser_grad_calc(ev["p"], ev["n"], None, 0, None, 0)
+        if spring:                                     # per closed trade and pooled; never under the small exploration share, so it can recover
+            frac = max(LTT["explore_frac"], frac / (2.0 ** ltt_brake_k(tally, now, pool)))
+            return min(frac, 0.5)
         k = (tn // LTT["back_n"]) if (tn >= LTT["back_n"] and tnet < 0) else 0
         frac = frac / (2.0 ** min(k, 3))
         return 0.0 if frac < GRAD["zero_below"] else min(frac, 0.5)
@@ -62782,13 +63669,15 @@ def ltt_cost_c(price_c, bid_c):
     return lte_fee_c(price_c / 100.0) + lte_fee_c(bid_c / 100.0) + LTE["slip"] * 100.0
 
 
-def ltt_signal_ok(row, bk):
+def ltt_signal_ok(row, bk, max_spread_c=None):
     """PURE. The nominated row still holds on the live book `bk` (bid / ask in dollars)? E3: the ask is still inside its price bucket. E2 (a drop being
     faded): the ask is still at least the margin below the pre-drop price after the round-trip costs. E4: the ask has not run away. All: the ask is
     within `drift_c` of the nominated price and the spread is within LIVE_SPREAD. Never raises."""
     try:
         ask_c, bid_c = float(bk["ask"]) * 100.0, float(bk["bid"]) * 100.0
         if not (0 < bid_c < ask_c < 100) or (ask_c - bid_c) > LIVE_SPREAD * 100.0 + 1e-6:
+            return False
+        if max_spread_c is not None and (ask_c - bid_c) > float(max_spread_c) + 1e-6:      # (spring) a wider gap than this is a jumpy quote, not an entry
             return False
         if abs(ask_c - float(row["entry_c"])) > LTT["drift_c"] + 1e-6:
             return False
@@ -62911,6 +63800,42 @@ def ltt_counts(d, day, now, ticker=None, game=None, pend_key=None):
     return out
 
 
+def ltt_cooldown_left(d, tk, now):
+    """PURE. (seconds left, plain reason) before this ticker may get a new live entry (0 = free). After a STOP-OUT: `cd_base` plus `cd_per_loss` times the share of the
+    stake that was lost (a quick small cut rests five minutes, a total loss most of an hour), times the number of stop-outs on the ticker that day, never over
+    `cd_day_cap`. After an UNFILLED takedown (the resting buy was cancelled with nothing bought): `unf_base` doubling with each one inside `unf_window`, never over
+    `unf_cap`. It only ever makes an entry wait; it never blocks an exit and never switches the feature off. (0.0, '') on any trouble (the brake is the guard)."""
+    try:
+        left, why = 0.0, ""
+        stops, last_stop, worst, unf, last_unf = 0, 0.0, 0.0, 0, 0.0
+        for tr in (d.get("trades") or {}).values():
+            if tr.get("ticker") != tk:
+                continue
+            st = tr.get("state")
+            if st == "closed" and str(tr.get("exit_why") or "").startswith("stop") and tr.get("exit_at") and float(tr.get("pl") or 0) < 0:
+                if now - float(tr["exit_at"]) > LTT["cd_day_cap"]:
+                    continue
+                stake = float(tr.get("stake0") or tr.get("stake") or 0) or 1.0
+                share = min(1.0, max(0.0, -float(tr["pl"]) / stake))
+                worst = max(worst, min(LTT["cd_cap"], LTT["cd_base"] + LTT["cd_per_loss"] * share))
+                stops += 1
+                last_stop = max(last_stop, float(tr["exit_at"]))
+            elif st == "skipped" and tr.get("note") == "not filled" and tr.get("done_at") and now - float(tr["done_at"]) <= LTT["unf_window"]:
+                unf += 1
+                last_unf = max(last_unf, float(tr["done_at"]))
+        if stops:
+            r = last_stop + min(LTT["cd_day_cap"], worst * stops) - now
+            if r > 0:
+                left, why = r, "this market just stopped out, so it rests before another entry"
+        if unf:
+            r = last_unf + min(LTT["unf_cap"], LTT["unf_base"] * (2 ** (unf - 1))) - now
+            if r > left:
+                left, why = r, "an earlier buy on this market was not filled, so it rests before another try"
+        return max(0.0, left), why
+    except Exception:
+        return 0.0, ""
+
+
 def ltt_floors(tk, now, d=None, scale=None, pend_key=None):
     """Every floor, RE-READ now (fails closed). (verdict dict, None) when the entry may go on, else (None, plain reason). The verdict carries `v`
     (fa_check), the stake and the counts. Pure reads of the engine's own guards; calls Kalshi only for the position check and the book.
@@ -62939,6 +63864,10 @@ def ltt_floors(tk, now, d=None, scale=None, pend_key=None):
         if v["blockers"]:
             return None, "Full auto's own limits leave no room"
         d = d if d is not None else ltt_load()
+        if ltt_spring_on():
+            cd_left, cd_why = ltt_cooldown_left(d, tk, now)
+            if cd_left > 0:
+                return None, cd_why
         day = _panel_day(now)
         game = overlap_key("", tk) or "-".join(str(tk).split("-")[:2])
         c = ltt_counts(d, day, now, tk, game, pend_key)
@@ -62983,7 +63912,7 @@ def ltt_market_ok(tk):
             return None, "no fresh score (%s)" % why
         if sc.get("state") != "in" or at_break(sc):
             return None, "the game is not in play, or it is at a break"
-        b = book_depth(tk, max_age=5)
+        b = book_depth(tk, max_age=LTT["book_age"] if ltt_spring_on() else 5)         # (spring) a fresher book than the old 5 s
         if not b or not (b.get("bid") or 0) > 0 or b.get("ask") is None or b["ask"] >= 1 or b["ask"] <= b["bid"]:
             return None, "the book is one-sided"
         if (b["ask"] - b["bid"]) > LIVE_SPREAD + 1e-9:
@@ -63068,10 +63997,12 @@ def ltt_enter(row, now=None):
         d = ltt_load()
         tally = d["tally"].get(league + "|" + strat)
         scale = None
+        spring = ltt_spring_on()
+        pool = ltt_pool_tally(d, strat) if spring else None
         if sz_on():
-            frac, scale = ltt_slice(ev, tally)
+            frac, scale = ltt_slice(ev, tally, spring, pool, now)
         else:
-            frac = ltt_fraction(ev, tally)
+            frac = ltt_fraction(ev, tally, spring, pool, now)
         if frac <= 0:
             return "skip: no evidence for this strategy yet"
         b = ltt_bucket(tk + "|" + strat)
@@ -63084,7 +64015,7 @@ def ltt_enter(row, now=None):
         if not got:
             return "skip: " + why
         bk, sc = got
-        if not ltt_signal_ok(row, bk):
+        if not ltt_signal_ok(row, bk, LTT["entry_spread_c"] if spring else None):
             return "skip: the signal no longer holds on the live book"
         bid_c, ask_c = round(bk["bid"] * 100), round(bk["ask"] * 100)
         price_c = bid_c + 1 if ask_c - bid_c >= 3 else bid_c           # at or just above the bid, never at the ask
@@ -63389,7 +64320,7 @@ def ltt_finish_entry(tid, filled, now):
         return
     n = int(math.floor(filled + 1e-9))
     if n < 1:
-        ltt_set(tid, state="skipped", filled=0, note="not filled")
+        ltt_set(tid, state="skipped", filled=0, note="not filled", done_at=now)
         _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "not filled", "at": int(now)}})
         log_decision({"combo": tr["ticker"], "ticker": tr["ticker"], "kind": "single", "side": "yes", "why": "live entry trade", "live": True,
                       "result": "live failed", "note": "the resting buy was not filled and was taken down"})
@@ -63455,10 +64386,86 @@ def ltt_tally_add(tr, pl):
 
     def f(s):
         t = s["tally"].setdefault(key, {"n": 0, "net_c": 0.0, "wins": 0})
+        now = time.time()
+        if not isinstance(t.get("recent"), list):
+            t["recent"] = [list(e) for e in _ltt_seed(t, now)]       # a pre-spring tally: its totals seed the recent window once (negative records only)
         t["n"] += 1
         t["net_c"] = round(t["net_c"] + pl * 100.0, 2)
         t["wins"] += int(pl > 0)
+        t["recent"] = (t["recent"] + [[now, round(pl * 100.0, 2)]])[-2 * LTT["brake_n"]:]      # every close counts at once (the brake reads it on the next look)
     ltt_mut(f)
+
+
+def ltt_stop_gate(st, bid_c, ask_c, entry_c, now):
+    """(go, why) for one stop the plain rule already wants (bid at or under entry - stop_c). `st` is this trade's small memory ({first, last, reads}); it is changed
+    here. A stop sells when: the drop is DEEP (entry - stop_deep_c or worse: a real collapse, no waiting), or the quote is two-sided inside `stop_spread_c` and
+    `stop_need` reads at least `stop_gap` seconds apart all agree, or the stop has stood for `stop_wait_s` (20 s) whatever the quote looks like. So one wide or
+    jumpy quote cannot stop a trade out, and a stop never waits more than a few passes (a loss guard that could wait forever would be loosening itself)."""
+    try:
+        if bid_c is None:
+            return False, "no price"
+        if bid_c <= float(entry_c) - LTT["stop_deep_c"]:
+            return True, "stop (deep)"
+        first = st.setdefault("first", now)
+        if now - first >= LTT["stop_wait_s"]:
+            return True, "stop (held for %d s)" % int(LTT["stop_wait_s"])
+        if ask_c is None or (ask_c - bid_c) > LTT["stop_spread_c"] + 1e-9 or ask_c <= bid_c:
+            st["reads"] = 0                                          # a wide or one-sided quote is not a confirmation
+            return False, "stop waiting: the quote is wide"
+        if "last" not in st or now - float(st["last"]) >= LTT["stop_gap"] - 1e-9:
+            st["reads"] = int(st.get("reads", 0)) + 1
+            st["last"] = now
+        return (True, "stop") if st["reads"] >= LTT["stop_need"] else (False, "stop waiting: one more read")
+    except Exception:
+        return True, "stop"                                          # unreadable = sell (the protective side), never wait on a guess
+
+
+def ltt_exit_ladder(tk, n, bid_c, ask_c, entry_c, tries):
+    """The stop's sale as a short IOC ladder (V2 refuses a resting sell, so every step is fill-at-once and reduce-only through `sell_single_now`). Step 1, only
+    when the gap is `pass_min_spread_c` or more: ONE try at the middle of the gap (a better price if a buyer is there; it can only miss). Then a FRESH book:
+    if the bid has climbed back over the stop line the sale stops (the drop was a blip), else the rest sells at the fresh bid, `step_down_c` lower for every
+    earlier refused ladder on this trade, never more than `step_max_c` under it. Pause, a hands-off marker and a manual sale are re-read between steps.
+    Returns (sold, err, proceeds in dollars after fees, average limit in cents, info) with info = {"recovered": the bid climbed back so the rest was left held,
+    "bid_c": the last bid read}. Proceeds are priced at each step's limit (never better than Kalshi paid), so the P/L is the careful one."""
+    sold_tot, proceeds, value_c = 0, 0.0, 0.0
+    err = None
+    info = {"recovered": False, "bid_c": bid_c}
+    steps = []
+    if ask_c is not None and ask_c - bid_c >= LTT["pass_min_spread_c"] and bid_c > float(entry_c) - LTT["stop_deep_c"]:
+        steps.append(("pass", bid_c + max(1, int((ask_c - bid_c) // 2))))
+    steps.append(("bid", None))
+    for i, (kind, price_c) in enumerate(steps):
+        left = n - sold_tot
+        if left < 1:
+            break
+        if kind == "bid":
+            if i > 0:
+                if trading_paused() or hands_off(tk) or manual_selling(tk):
+                    break
+                if LTT["step_wait"] > 0:
+                    time.sleep(LTT["step_wait"])
+                b = book_depth(tk, max_age=0) or {}                    # a truly fresh read before the second step
+                if (b.get("bid") or 0) > 0 and b.get("ask") is not None and b["ask"] < 1:
+                    bid_c = round(b["bid"] * 100)
+                    info["bid_c"] = bid_c
+                if bid_c > float(entry_c) - LTT["stop_c"]:             # climbed back over the stop line: a blip, the rest stays held
+                    info["recovered"] = True
+                    break
+            price_c = max(1, bid_c - min(LTT["step_max_c"], LTT["step_down_c"] * tries))
+        sold, err = sell_single_now(tk, "yes", left, price_c / 100.0)
+        refusal_take()
+        unread_take()
+        if err and str(err).startswith("check:"):
+            return sold_tot + int(math.floor(float(sold or 0) + 1e-9)), err, proceeds, (value_c / sold_tot if sold_tot else None), info
+        got = min(int(math.floor(float(sold or 0) + 1e-9)), left)
+        if got >= 1:
+            p = price_c / 100.0
+            sold_tot += got
+            proceeds += got * p - single_fee(p, got)
+            value_c += got * price_c
+        elif err and kind == "bid":
+            break                                                      # the last step was refused: nothing more to try this pass (a refused passive step goes on to the bid)
+    return sold_tot, err, round(proceeds, 4), (value_c / sold_tot if sold_tot else None), info
 
 
 def ltt_manage_held(tid, now):
@@ -63472,15 +64479,33 @@ def ltt_manage_held(tid, now):
         return
     if hands_off(tk) or manual_selling(tk) or tk in (MINE.get("selling") or set()) or order_unsure(tk) or tk in resting_sells():
         return
-    if now - float(tr.get("exit_at") or 0) < LTT["retry_s"]:
+    spring = ltt_spring_on()
+    mem = LTT_ST["stops"].get(tid) if spring else None            # this trade's stop memory (first stop read, last readable quote), if a stop is in progress
+    stopped = spring and str(tr.get("exit_why") or "").startswith("stop")      # the last try was a stop: look again fast, whether or not the stop memory survived (it is cleared on a recovery)
+    if now - float(tr.get("exit_at") or 0) < (LTT["stop_retry_s"] if stopped else LTT["retry_s"]):       # (spring) a refused stop looks again within seconds
         return
-    b = book_depth(tk, max_age=5) or {}
+    b = book_depth(tk, max_age=LTT["book_age"] if spring else 5) or {}
     bid_c = round(b["bid"] * 100) if (b.get("bid") or 0) > 0 and b.get("ask") is not None and b["ask"] < 1 else None
+    ask_c = round(b["ask"] * 100) if bid_c is not None else None
     sc = leg_score({"ticker": tk, "side": "yes"}) or {}
     snap = [sc.get("me"), sc.get("opp")] if sc else None
     act, why = ltt_exit_decide(tr, bid_c, snap, now)
+    if spring and bid_c is not None and not (act == "sell" and why == "stop"):
+        LTT_ST["stops"].pop(tid, None)                          # a READABLE bid back over the stop line: the confirmation starts over (an unreadable read never clears it)
+        mem = None
+    if spring and bid_c is None and mem:
+        mem["reads"] = 0                                        # an unreadable or one-sided book confirms nothing, but the stop's clock (`first`) keeps running
+        if now - float(mem.get("first", now)) >= LTT["stop_wait_s"] and mem.get("bid") is not None:
+            act, why = "sell", "stop (book unreadable for %d s)" % int(LTT["stop_wait_s"])      # the 20 s rule holds even blind: the old plain IOC at the last bid read
+            bid_c, ask_c = int(mem["bid"]), None
     if act != "sell":
         return
+    if spring and why == "stop":
+        mem = LTT_ST["stops"].setdefault(tid, {})
+        mem["bid"] = bid_c                                      # the last readable quote, for the blind sale above
+        go, why = ltt_stop_gate(mem, bid_c, ask_c, float(tr["entry_c"]), now)
+        if not go:
+            return
     try:
         qty = ltt_positions().get(tk, 0)
     except Exception:
@@ -63492,23 +64517,43 @@ def ltt_manage_held(tid, now):
     n = int(min(qty - others, int(tr.get("filled") or 0)))
     if n < 1:
         return
-    ltt_set(tid, state="selling", sell_at=now, exit_at=now, exit_why=why)          # the marker BEFORE the order
-    sold, err = sell_single_now(tk, "yes", n, bid_c / 100.0)
-    refusal_take()
-    unread_take()
+    ltt_set(tid, state="selling", sell_at=now, exit_at=now, exit_why=why, n0=tr.get("n0") or tr.get("filled"))          # the marker BEFORE the order
+    ladder = spring and why.startswith("stop")
+    proceeds, avg_c, info = None, None, {}
+    if ladder:
+        sold, err, proceeds, avg_c, info = ltt_exit_ladder(tk, n, bid_c, ask_c, float(tr["entry_c"]), int(tr.get("stop_tries") or 0))
+        if info.get("recovered"):
+            LTT_ST["stops"].pop(tid, None)                      # the bid came back during the ladder: the stop starts over
+    else:
+        sold, err = sell_single_now(tk, "yes", n, bid_c / 100.0)
+        refusal_take()
+        unread_take()
     if err and str(err).startswith("check:"):
         ltt_to_check(tid, "the sale's outcome is unknown")
         return
     sold = min(int(math.floor(float(sold or 0) + 1e-9)), n)
     if sold < 1:
-        ltt_set(tid, state="held")                                               # a definite refusal: nothing sold, may look again after retry_s
+        # a definite refusal: nothing sold, may look again after the retry wait. A ladder that stopped because the bid recovered is not a refusal.
+        ltt_set(tid, state="held", stop_tries=int(tr.get("stop_tries") or 0) + int(ladder and not info.get("recovered")))
         return
     p = bid_c / 100.0
+    if proceeds is None:
+        proceeds = sold * p - single_fee(p, sold)
     own = max(int(tr.get("filled") or 0), 1)
     share = 1.0 if sold >= n else min(1.0, sold / float(own))      # the stake belongs to ALL our contracts, not just the n sold this time
-    pl = round(sold * p - single_fee(p, sold) - share * float(tr["stake"]), 2) + float(tr.get("pl_acc") or 0.0)
+    pl = round(proceeds - share * float(tr["stake"]), 2) + float(tr.get("pl_acc") or 0.0)
     if sold >= n:
-        ltt_set(tid, state="closed", pl=round(pl, 2), exit_c=bid_c)
+        extra = {}
+        if ladder:                                                  # what the next audit needs about this stop (no dollar amounts)
+            extra = {"stop_bid_c": bid_c, "stop_level_c": float(tr["entry_c"]) - LTT["stop_c"], "stop_spread_c": None if ask_c is None else ask_c - bid_c,
+                     "exit_avg_c": None if avg_c is None else round(avg_c, 1)}
+            try:
+                lp = live_posterior(tk, "yes", None, sc, store=False)
+                extra["stop_post"] = None if not lp else round(float(lp["p"]), 4)
+            except Exception:
+                extra["stop_post"] = None
+        ltt_set(tid, state="closed", pl=round(pl, 2), exit_c=info.get("bid_c") or bid_c, **extra)
+        LTT_ST["stops"].pop(tid, None)
         _set_items(tr["day"], "real#lt", {tid: {"result": "won" if pl > 0 else "lost", "pl": round(pl, 2), "pl_acc": 0, "sold_at": int(now)}})
         ltt_tally_add(tr, pl)
     else:
@@ -63538,13 +64583,19 @@ def ltt_scan(now):
         seen.add(key)
         try:
             ev = ltt_evidence(row["league"], row["strategy"], now)
-            tly = ltt_load()["tally"].get(row["league"] + "|" + row["strategy"])
-            frac = ltt_slice(ev, tly)[0] if sz_on() else ltt_fraction(ev, tly)
+            dd = ltt_load()
+            tly = dd["tally"].get(row["league"] + "|" + row["strategy"])
+            spring = ltt_spring_on()
+            pool = ltt_pool_tally(dd, row["strategy"]) if spring else None
+            frac = ltt_slice(ev, tly, spring, pool, now)[0] if sz_on() else ltt_fraction(ev, tly, spring, pool, now)
             b = ltt_bucket(row["market"] + "|" + row["strategy"])
             if frac <= 0 or b is None or b >= frac:
                 continue
-            bk = book_depth(row["market"], max_age=5)
-            if not ltt_signal_ok(row, bk or {}):
+            if spring and ltt_cooldown_left(dd, row["market"], now)[0] > 0:       # resting after a stop-out or an unfilled takedown: no look, no churn
+                LTT_ST["holds"].pop(key, None)
+                continue
+            bk = book_depth(row["market"], max_age=LTT["book_age"] if spring else 5)
+            if not ltt_signal_ok(row, bk or {}, LTT["entry_spread_c"] if spring else None):
                 LTT_ST["holds"].pop(key, None)
                 continue
             h = LTT_ST["holds"].get(key)
@@ -63572,6 +64623,69 @@ def ltt_scan(now):
     if len(LTT_ST["holds"]) > 500:
         LTT_ST["holds"].clear()
     return tried
+
+
+def ltt_regret_pass(now, force=False):
+    """RECORD ONLY (nothing trades on it): once a stopped-out market has settled, write what the stop saved or cost against holding to settlement. On the trade:
+    `held_result` (yes / no / void) and `stop_saved_c` (cents a contract: above 0 the stop saved money, below 0 the pick recovered or won and the cut gave it up).
+    On the tally of its (league, strategy): `stops_n`, `stops_won` (the pick won after the stop), `stops_saved_c` (the running sum). A line goes to the decision
+    log with no amounts. At most every `regret_every` seconds, one public read of at most 50 markets; a failed read waits for the next pass. Never raises.
+    Returns the number recorded."""
+    try:
+        if not force and now - LTT_ST["regret_at"] < LTT["regret_every"]:
+            return 0
+        LTT_ST["regret_at"] = now
+        d = ltt_load()
+        todo = {k: t for k, t in d["trades"].items() if t.get("state") == "closed" and str(t.get("exit_why") or "").startswith("stop")
+                and t.get("held_result") is None and now - float(t.get("exit_at") or 0) < LTT["regret_days"] * 86400}
+        if not todo:
+            return 0
+        res = _market_results(list(dict.fromkeys(t["ticker"] for t in todo.values()))[:50])
+        done = 0
+        for tid, tr in todo.items():
+            r = res.get(tr["ticker"])
+            if r not in ("yes", "no", "void"):
+                continue
+            n0 = max(int(tr.get("n0") or tr.get("filled") or 0), 1)
+            stake0 = float(tr.get("stake0") or tr.get("stake") or 0)
+            saved = None
+            if r != "void" and stake0 > 0:
+                held_pl = (n0 * 1.0 - stake0) if r == "yes" else -stake0
+                saved = round((float(tr.get("pl") or 0) - held_pl) * 100.0 / n0, 1)
+            key = tr["league"] + "|" + tr["strategy"]
+
+            def f(st, tid=tid, r=r, saved=saved, key=key):
+                if tid not in st["trades"] or st["trades"][tid].get("held_result") is not None:
+                    return
+                st["trades"][tid].update(held_result=r, stop_saved_c=saved)
+                if saved is not None:
+                    t = st["tally"].setdefault(key, {"n": 0, "net_c": 0.0, "wins": 0})
+                    t["stops_n"] = int(t.get("stops_n", 0)) + 1
+                    t["stops_won"] = int(t.get("stops_won", 0)) + int(r == "yes")
+                    t["stops_saved_c"] = round(float(t.get("stops_saved_c", 0.0)) + saved, 1)
+            ltt_mut(f)
+            done += 1
+            if saved is not None:
+                log_decision({"combo": tr["ticker"], "ticker": tr["ticker"], "kind": "single", "side": "yes", "why": "live entry trade", "live": True,
+                              "result": "live stop regret", "note": "%s: the stop %s" % (tr["strategy"], "saved a loss" if saved > 0 else "gave up a recovery" if saved < 0 else "made no difference")})
+        return done
+    except Exception:
+        ltt_err("regret")
+        return 0
+
+
+def ltt_regret_summary(d):
+    """PURE. {league|strategy: {stops, won_after, mean_saved_c}} for an audit: how many stops, how many of those picks then won, and the average cents a contract
+    the stop saved (negative = it cost). Empty when nothing is recorded."""
+    out = {}
+    try:
+        for key, t in (d.get("tally") or {}).items():
+            n = int(t.get("stops_n", 0))
+            if n:
+                out[key] = {"stops": n, "won_after": int(t.get("stops_won", 0)), "mean_saved_c": round(float(t.get("stops_saved_c", 0.0)) / n, 1)}
+    except Exception:
+        return {}
+    return out
 
 
 def ltt_prune(now):
@@ -63625,6 +64739,8 @@ def ltt_pass(now=None):
                 ltt_err("manage")
         ltt_migrate_unclear(now)
         ltt_reconcile(now)
+        if ltt_spring_on():
+            ltt_regret_pass(now)
         n = ltt_scan(now) if ltt_on(now) else 0
         ltt_prune(now)
         LTT_ST["last"] = now
@@ -66396,7 +67512,7 @@ PP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,29}")    # same as tools/pool
 PP_HEX64 = re.compile(r"[0-9a-f]{64}")
 PP_PART = r"(?![.\-])[\w.\-]+"      # one part of OWNER/NAME: never starts with . or - (so never ., .. or an option)
 PP_REPO = re.compile(PP_PART + "/" + PP_PART, re.ASCII)
-PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)(" + PP_PART + "/" + PP_PART + r"?)(?:\.git)?/?")
+PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)(" + PP_PART + "/" + PP_PART + r"?)(?:\.git)?/?", re.ASCII)
 PP_CHECKOUTS = ("~/nfl-combo-planner", "~/dev/nfl-combo-planner", "~/Projects/nfl-combo-planner")     # where the app looks for the git checkout (the updater does not ship tools/)
 PP_KEY = "~/combo_analyst.key"
 PP_GH = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh")

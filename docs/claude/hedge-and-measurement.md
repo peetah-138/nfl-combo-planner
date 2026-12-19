@@ -422,6 +422,9 @@ changes nothing live.
   Kalshi's public results: any losing leg settles a combo as lost at once, all yes is a hit, void stays void, `bought` = a bet/position on the same
   legs opened within 36 hours); `shadow_flush` (E/A) calls `rs_flush`. Caps: buffer 400 rows, table 60000 rows / 90 days.
 - Kill switch: `CFG["rank_shadow"]` (default on); registered in `FAL_NOT_WIRED` as measurement only.
+  One named reader exists: `rs_cal_rows` (called only by `ce_read`) feeds the combo edge (calibration factor, and shadow rows for the allowance
+  spring) with settled combo rows; it can only remove combos from Full auto's list. If `rank_shadow` is turned off, no new rows arrive and the
+  combo edge's calibration and allowance decay back to their priors as the old rows age out (half-life 21 days).
 - `rank_gate_rows(rows)`: pure, for a later go-live (known calibrated chance, at least 5 own games, EV minus spread above 2 cents). Nothing calls it.
 
 **Scoring: `tools/rank_shadow_report.py`.**

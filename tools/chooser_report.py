@@ -184,6 +184,7 @@ def _rv(v):
 
 
 def render(rows, edges, expos, min_n=MIN_N):
+    rows = [r for r in rows if r.get("kind") != "hedge_unknown"]   # an unknown-fill hedge marker is not a decision row: it must not move the HEDGE or disagree counts
     g = gate(rows, None, min_n)
     scored = [r for r in rows if r.get("scored") == 1]
     unscored = [r for r in scored if _num(r.get("gain_c")) is None]
