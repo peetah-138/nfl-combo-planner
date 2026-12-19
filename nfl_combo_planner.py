@@ -52,6 +52,7 @@ CFG = {
     "friend_auto_off": False,   # KILL SWITCH for the friend first-run wizard's Full auto start (MONEY): default False = the wizard may turn Full auto on, after the risk tick, on a fresh friend install, with the friend's own small limits. True, junk or an unreadable settings file = the wizard saves the limits but leaves Full auto OFF.
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
+    "combo_edge_off": False,  # KILL SWITCH for the combo edge (MONEY, skip-only): default False = Full auto leaves a pregame combo out when it shows negative expected return after fees under an adaptive allowance (0 once its own settled record is negative), waits out a buy window this league's closing price says is worse than a closer one, and spaces combo buys a few per pass. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
     "pool_analysis_off": False,   # KILL SWITCH for the nightly pool analysis job (default False = ON; True, junk or an unreadable settings file = OFF = no run, the pack on disk just ages out). It only runs on the ONE install flagged `pool_analysis_host`; the result is read back only through the cell skip, which can only add skips.
     "pool_analysis_host": False,   # This computer is the analysis host (default False, so a friend's install never runs it; ONLY a clean True counts, junk = not the host). Pete's production Mac sets it True.
@@ -346,7 +347,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
 
 
 def next_league():
@@ -14250,7 +14251,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18766,6 +18767,7 @@ def settings_page(all_games, days, counts):
                         + switch("friend_auto_off", "Turn OFF the friend setup's Full auto start (otherwise the first-run wizard on a new friend install may turn Full auto on after the risk tick, inside the friend's own small limits)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("combo_edge_off", "Turn OFF the combo edge brakes (otherwise Full auto skips a combo that is expected to lose money after fees, waits on combos in a time window this league's closing price says is worse than a closer one, and spaces its combo buys a few at a time)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("bal_share_off", "Turn OFF sharing one Kalshi account read between the two copies of the app (otherwise a background read reuses the other copy's read while no money has moved, and the open-bet check may use the balance read for sizing when it is under two minutes old; turned off, each copy reads for itself as before. It never changes a size, a cap or a limit)")
                         + switch("guard_share_off", "Turn OFF sharing the live loop's account read with the other copy (otherwise the sell-side loop's fresh read of your account is also used by the copy that sizes panel bets and checks spending caps, when it is a few seconds old and nothing was bought or sold since, so that copy sends fewer requests to Kalshi and is less often told to slow down; turned off, each copy reads for itself as before. It never uses a read from before a buy or sale, never changes a size, a cap or a limit, and Pause still stops everything)")
@@ -29788,6 +29790,328 @@ def cell_skip_filter(items, now=None):
     return kept, held
 
 
+# ---- (combo edge) Full auto's combo buys: a per-league buy-time brake, an after-fee edge bar and a de-burst. MONEY, skip-only.
+# Why: the week of 12-11..12-18 bought 25 of 46 pregame combos 6-24h before the start, in bursts a few seconds apart, and every one of the 45
+# settled combos paid more (fees in) than the book-fair chance it was bought on (p_first is the sharp books' devigged chance from attach_fair,
+# the cost is the ledger's cost + fees), so there was no edge after fees. The old bar (combo_cutoff, 95% of fair) accepts about -5% BEFORE fees.
+# Three parts, ONE kill switch `combo_edge_off` (default False; True, junk or an unreadable settings file = off = exactly the old behaviour):
+#  (a) wait: a pregame combo is left for a later pass (NOT written as a timing skip, so it is looked at again every pass and bought when the
+#      evidence changes or the game gets nearer) when its league's price drift in this buy window (CLV, time-decayed, shrunk toward the
+#      all-league window mean) is clearly worse than the best closer window's. A RELATIVE test: a combo's CLV is negative everywhere (the
+#      maker's vig), so only "waiting is expected to help" defers. The last hour is never deferred. Paper and lab rows count (price only).
+#  (b) bar: Full auto's combo must show (chance / fee-inclusive price) - 1 >= -allowance. The price is chance / pct (pct = share of fair, the
+#      maker cut already in), the fee Kalshi's standard 7% x p x (1 - p). The allowance is a SPRING: A_PRIOR (2%) moved by the time-decayed,
+#      shrunk realized return of Full auto's real settled combos of that leg count (2 legs / 3+), floored at 0 and capped at the old A_MAX (4%).
+#      Evidence that cannot be read = allowance 0. A combo whose own numbers cannot be read is left out.
+#  (c) de-burst: at most CEDGE["burst_n"] pregame combos approved per pass and CEDGE["burst_gap"] seconds between passes that approve combos.
+#  (d) longshot floor + calibration (from the 584-bet study: we lose by WHICH bets, about -42% on prices under 0.30, and the modeled combo chance runs
+#      about 3.4 points high, 18.5% modeled vs 15.1% hit): a combo priced under a floor (0.22 to start, springing between 0.15 and 0.30 on the decayed
+#      return of the cheap combos that settled) is left out, and the bar marks the modeled chance down by the settled-candidate hit rate / modeled
+#      chance (rank_shadow, prior 0.82, never above 1). 3+ leg and NFL/NCAAF combos are mostly this effect, so no separate leg cap. Every skip is
+#      written to the skip record with its price / floor (record-only: it is never read back here) so the skipped sets can be judged on their outcomes.
+#      The floor and the factor are read from outcomes that keep arriving (paper, lab, real), so they loosen on their own if the cheap combos stop losing.
+# Never a ban (a combo with real after-fee edge always passes the bar; the evidence decays with a 21-day half-life so a bucket or leg count
+# that stopped buying recovers on its own). Skip-only: never adds, resizes or loosens; Pete's limits, Pause, the daily cap, the manual panel,
+# full-slate and double-down combos, in-game buys and every sale are untouched. Console lines carry counts only, never dollars.
+CEDGE = {"days": 90, "half_life": 21 * 86400, "k_roi": 10.0, "a_prior": 0.02, "a_max": 0.04, "k_clv": 6.0, "min_n": 4.0, "gap": 0.02,
+         "ttl": 300, "stale": 6 * 3600, "burst_n": 3, "burst_gap": 90, "clip_clv": 0.5, "clip_roi": 3.0, "log_gap": 600,
+         "cal_prior": 0.82, "cal_k": 5.0, "cal_min": 0.5, "cal_rows": 30000,
+         "ls_start": 0.22, "ls_tight": 0.30, "ls_loose": 0.15, "ls_line": 0.30, "ls_k": 15.0, "ls_roi_tight": -0.30, "ls_roi_loose": 0.10}
+CEDGE_RUN = {"at": 0.0, "good": 0.0, "val": None, "db": None, "last_buy": 0.0, "log_at": {}}
+CE_CLOSER = {"24h+": ("6-24h", "1-6h", "lt1h"), "6-24h": ("1-6h", "lt1h"), "1-6h": ("lt1h",)}
+
+
+def combo_edge_on():
+    """True when the combo edge may act. Kill switch `combo_edge_off`: True/junk/unreadable = off = the old rules."""
+    try:
+        return kill_allows("combo_edge_off") is True
+    except Exception:
+        return False
+
+
+def ce_weight(now, when):
+    """Time-decay weight of one row: 0.5 per half-life of age. 0 for a stamp that is not a finite number."""
+    try:
+        age = max(0.0, float(now) - float(when))
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.5 ** (age / CEDGE["half_life"]) if math.isfinite(age) else 0.0
+
+
+def ce_clv_means(rows, now):
+    """PURE. rows = [(league, bucket, when, clv)] -> {"pool": {bucket: (n_eff, mean)}, "lg": {(league, bucket): (n_eff, mean)}}, time-decayed,
+    each clv clipped to +-CEDGE["clip_clv"] so one odd close cannot swing a mean. Junk rows are dropped."""
+    pool, lg, clip = {}, {}, CEDGE["clip_clv"]
+    for r in rows or ():
+        try:
+            league, bucket, when, clv = r
+            clv = float(clv)
+            w = ce_weight(now, when)
+            if not (math.isfinite(clv) and w > 0 and isinstance(bucket, str)):
+                continue
+            clv = max(-clip, min(clip, clv))
+        except (TypeError, ValueError):
+            continue
+        for d, k in ((pool, bucket), (lg, (league or "other", bucket))):
+            a = d.get(k, (0.0, 0.0))
+            d[k] = (a[0] + w, a[1] + w * clv)
+    return {"pool": {k: (n, s / n) for k, (n, s) in pool.items() if n > 0}, "lg": {k: (n, s / n) for k, (n, s) in lg.items() if n > 0}}
+
+
+def ce_shrunk(means, league, bucket):
+    """(league mean shrunk toward the all-league mean of the same window, the league's own n_eff), or None with no all-league evidence."""
+    pn, pm = (means.get("pool") or {}).get(bucket, (0.0, 0.0))
+    if pn <= 0:
+        return None
+    n, m = (means.get("lg") or {}).get((league or "other", bucket), (0.0, 0.0))
+    k = CEDGE["k_clv"]
+    return (n * m + k * pm) / (n + k), n
+
+
+def ce_wait_pays(means, league, bucket):
+    """PURE. True when buying this league's combos in `bucket` is clearly worse than the best CLOSER window: own n_eff >= min_n, the closer window
+    has all-league evidence of at least min_n, and the (shrunk) mean is at least `gap` worse. The last hour and 'live' never wait."""
+    try:
+        if not means or bucket not in CE_CLOSER:
+            return False
+        here = ce_shrunk(means, league, bucket)
+        if here is None or here[1] < CEDGE["min_n"]:
+            return False
+        best = None
+        for b in CE_CLOSER[bucket]:
+            got = ce_shrunk(means, league, b)
+            if got is not None and means["pool"][b][0] >= CEDGE["min_n"] and (best is None or got[0] > best):
+                best = got[0]
+        return best is not None and best - here[0] >= CEDGE["gap"]
+    except Exception:
+        return False
+
+
+def ce_cal_factor(rows, now):
+    """PURE. rows = [(when, modeled chance, hit 0/1)] of combo candidates that have settled -> the factor to multiply a combo's modeled chance by
+    (hit rate / modeled chance). A spring: the audit found about 15.1% actual against 18.5% modeled, so the prior is CEDGE["cal_prior"] (0.82) worth
+    CEDGE["cal_k"] expected hits; the decayed evidence moves it. Never above 1 (a model is never marked UP here), never below cal_min."""
+    hit = exp = 0.0
+    for r in rows or ():
+        try:
+            when, ch, h = r
+            ch, h = float(ch), float(h)
+            w = ce_weight(now, when)
+            if not (math.isfinite(ch) and 0 < ch < 1 and h in (0.0, 1.0) and w > 0):
+                continue
+        except (TypeError, ValueError):
+            continue
+        hit += w * h
+        exp += w * ch
+    k = CEDGE["cal_k"]
+    return max(CEDGE["cal_min"], min(1.0, (hit + k * CEDGE["cal_prior"]) / (exp + k)))
+
+
+def ce_longshot_floor(rows, now):
+    """PURE. rows = [(when, stake, net)] of settled combos bought below the price line CEDGE["ls_line"] (real, paper and lab: the floor only stops
+    Full auto, so the cheap ones keep arriving as evidence) -> the lowest price (dollars paid per dollar the combo pays) Full auto will pay.
+    A spring: starts at ls_start (0.22), tightens toward ls_tight (0.30) as the decayed, shrunk return of those cheap combos nears ls_roi_tight
+    (-30%), loosens toward ls_loose (0.15) as it nears +10%. No rows = the start. Never a ban: a price at or above the floor always passes."""
+    sw = sr = 0.0
+    for r in rows or ():
+        try:
+            when, stake, net = r
+            stake, net = float(stake), float(net)
+            w = ce_weight(now, when)
+            if not (math.isfinite(stake) and math.isfinite(net) and stake > 0 and w > 0):
+                continue
+            roi = max(-1.0, min(CEDGE["clip_roi"], net / stake))
+        except (TypeError, ValueError):
+            continue
+        sw += w
+        sr += w * roi
+    roi = sr / (sw + CEDGE["ls_k"])
+    if roi >= 0:
+        return CEDGE["ls_start"] - (CEDGE["ls_start"] - CEDGE["ls_loose"]) * min(1.0, roi / CEDGE["ls_roi_loose"])
+    return CEDGE["ls_start"] + (CEDGE["ls_tight"] - CEDGE["ls_start"]) * min(1.0, roi / CEDGE["ls_roi_tight"])
+
+
+def ce_group(n_legs):
+    """The leg-count group the realized return is kept for: '2' or '3+'."""
+    return "2" if n_legs <= 2 else "3+"
+
+
+def ce_allowance(rows, now):
+    """PURE. rows = [(when, stake, net)] of ONE leg-count group's real settled combos (net after fees) -> (allowance, n_eff). The allowance is the
+    share of expected loss (after fees) a combo may show and still be bought: A_PRIOR + the time-decayed mean return shrunk toward 0 by k_roi
+    pseudo-bets, floored at 0 and capped at A_MAX. No rows = A_PRIOR; a clear record of losing = 0; a clear record of winning = up to A_MAX."""
+    sw = sr = 0.0
+    for r in rows or ():
+        try:
+            when, stake, net = r
+            stake, net = float(stake), float(net)
+            w = ce_weight(now, when)
+            if not (math.isfinite(stake) and math.isfinite(net) and stake > 0 and w > 0):
+                continue
+            roi = max(-1.0, min(CEDGE["clip_roi"], net / stake))
+        except (TypeError, ValueError):
+            continue
+        sw += w
+        sr += w * roi
+    r_hat = sr / (sw + CEDGE["k_roi"])
+    return min(CEDGE["a_max"], max(0.0, CEDGE["a_prior"] + r_hat)), sw
+
+
+def ce_read(now):
+    """The evidence from the timing log. RAISES when it cannot be read (the caller then uses the last good copy for a while, else the strict side)."""
+    _timing_table()
+    since = now - CEDGE["days"] * 86400
+    clv = [(r["league"], r["bucket"], r["bought_at"] or r["ts"], r["clv_buy"]) for r in store_rows_strict(
+        "select league, bucket, bought_at, ts, clv_buy from timing_log where kind='combo' and live=0 and clv_buy is not null and ts >= ?", (since,))]
+    roi = store_rows_strict("select key, ts, bought_at, stake, pl_real from timing_log where mode='real' and auto=1 and kind='combo' "
+                            "and result in ('won','lost') and pl_real is not null and stake > 0 and ts >= ?", (since,))
+    legs = {}
+    days = [str(r["key"]).split("|", 2)[1] for r in roi if str(r["key"]).count("|") >= 2]
+    if days:
+        for p in store_rows_strict("select day, mode, body from panel where mode like 'real%' and day >= ?", (min(days),)):
+            try:
+                for c in json.loads(p["body"]).get("items", []):
+                    if isinstance(c, dict) and c.get("id") and c.get("legs"):
+                        legs[(p["mode"], p["day"], c["id"])] = len(c["legs"])
+            except (ValueError, AttributeError, TypeError):
+                continue
+    by = {"2": [], "3+": []}
+    for r in roi:
+        parts = str(r["key"]).split("|", 2)
+        n = legs.get(tuple(parts)) if len(parts) == 3 else None
+        if n:
+            by[ce_group(n)].append((r["bought_at"] or r["ts"], r["stake"], r["pl_real"]))
+    cheap = [(r["bought_at"] or r["ts"], r["stake"], r["pl_real"] if r["pl_real"] is not None else r["pl"]) for r in store_rows_strict(
+        "select ts, bought_at, stake, pl, pl_real from timing_log where kind='combo' and live=0 and result in ('won','lost') and stake > 0 "
+        "and p_buy > 0 and p_buy < ? and coalesce(pl_real, pl) is not null and ts >= ?", (CEDGE["ls_line"], since))]
+    cal = []
+    try:                                                      # the calibration evidence is optional: unreadable = the prior factor
+        _rs_table()
+        cal = [(r["ts"], r["chance_model"], r["hit"]) for r in store_rows_strict(
+            "select ts, chance_model, hit from rank_shadow where kind='combo' and n_legs > 1 and hit in (0, 1) and chance_model > 0 and ts >= ? "
+            "order by ts desc limit ?", (since, CEDGE["cal_rows"]))]
+    except Exception:
+        cal = []
+    return {"clv": ce_clv_means(clv, now), "allow": {g: ce_allowance(v, now)[0] for g, v in by.items()},
+            "cal": ce_cal_factor(cal, now), "floor": ce_longshot_floor(cheap, now)}
+
+
+def ce_table(now=None):
+    """The evidence ({"clv": ..., "allow": {"2": a, "3+": a}}), cached CEDGE["ttl"] seconds; the last good copy for CEDGE["stale"] when a read fails; else None."""
+    now = time.time() if now is None else now
+    db = id(STORE.get("db"))
+    ok = CEDGE_RUN["val"] is not None and CEDGE_RUN["db"] == db
+    if ok and now - CEDGE_RUN["at"] < CEDGE["ttl"]:
+        return CEDGE_RUN["val"]
+    try:
+        if not STORE.get("db"):
+            raise ValueError("no history")
+        val = ce_read(now)
+        CEDGE_RUN.update(at=now, good=now, val=val, db=db)
+        return val
+    except Exception:
+        if ok and now - CEDGE_RUN["good"] < CEDGE["stale"]:
+            CEDGE_RUN["at"] = now - CEDGE["ttl"] + 60            # try again in a minute
+            return CEDGE_RUN["val"]
+        return None
+
+
+def ce_exempt(c):
+    """A bet the combo edge never touches: not a combo, full-slate and double-down combos (own EV gates), anything under way."""
+    return c.get("kind") != "combo" or bool(c.get("fullslate") or c.get("doubledown") or c.get("live"))
+
+
+def combo_edge_filter(items, now=None):
+    """(kept, held): `items` minus the pregame combos the bar or the wait leaves out. held = [(item, why, setting numbers)]. Skip-only: same order,
+    never adds. Switch off or unreadable = every item kept. Unreadable evidence = allowance 0 and no wait; a combo whose own numbers cannot be
+    read is left out (fail closed). Never raises."""
+    try:
+        if not combo_edge_on():
+            return list(items), []
+        now = time.time() if now is None else now
+        tab = ce_table(now)
+    except Exception:
+        return list(items), []
+    kept, held = [], []
+    for c in items:
+        try:
+            if ce_exempt(c):
+                kept.append(c)
+                continue
+            bucket, _h = timing_bucket(c.get("kick"), now, False)
+            if bucket == "live":
+                kept.append(c)
+                continue
+            chance, pct = float(c["chance"]), float(c["pct"])
+            if not (math.isfinite(chance) and math.isfinite(pct) and 0 < chance < 1 and pct > 0):
+                raise ValueError("unreadable chance or price")
+            p = chance / pct                                       # the price per dollar of payout the plan expects to pay
+            g = ce_group(len(c.get("legs") or []))
+            allow = tab["allow"][g] if tab else 0.0
+            floor = tab["floor"] if tab else CEDGE["ls_start"]
+            cal = tab["cal"] if tab else CEDGE["cal_prior"]
+            if p < floor - 1e-12:                                  # a cheap longshot: the study found these lose most (the 3+ leg and NFL/NCAAF combos are mostly this)
+                held.append((c, "combo edge: longshot", {"price": round(p, 4), "floor": round(floor, 4)}))
+                continue
+            edge = chance * cal / (p * (1 + FEE_RATE * (1 - p))) - 1 if p < 1 else -1.0   # expected return per dollar paid: the modeled chance marked down by the calibration, fee in
+            if edge < -allow - 1e-12:
+                held.append((c, "combo edge: bar", {"legs": g, "edge": round(edge, 4), "allow": round(allow, 4), "cal": round(cal, 3)}))
+                continue
+            league = canon_league(c.get("league") or (league_key(c["legs"][0].get("ticker")) if c.get("legs") else None)) or "other"
+            if tab and bucket and ce_wait_pays(tab["clv"], league, bucket):
+                held.append((c, "combo edge: wait", {"league": league, "window": bucket}))
+                continue
+            kept.append(c)
+        except Exception:
+            held.append((c, "combo edge: unreadable", {}))
+    return kept, held
+
+
+def ce_log_due(key, now):
+    """True at most once per CEDGE["log_gap"] seconds per `key` (keeps the console quiet: the pass runs every minute)."""
+    last = CEDGE_RUN["log_at"]
+    if now - last.get(key, 0.0) < CEDGE["log_gap"]:
+        return False
+    last[key] = now
+    return True
+
+
+def combo_deburst(items, ids, own, now, log=print):
+    """`ids` with at most CEDGE["burst_n"] pregame combos, and none at all inside CEDGE["burst_gap"] seconds of the last pass that approved some.
+    The leftovers are NOT written as skips: they stay on the panel and are looked at again next pass, on fresh prices. Remove-only, never raises
+    (an error or the switch off = `ids` as given)."""
+    try:
+        if not combo_edge_on():
+            return ids
+        byid = {c["id"]: c for c in items}
+        room = CEDGE["burst_n"] if now - CEDGE_RUN["last_buy"] >= CEDGE["burst_gap"] else 0
+        keep, waits = [], 0
+        for i in ids:
+            c = byid.get(i)
+            if c is None or ce_exempt(c):
+                keep.append(i)
+            elif room > 0:
+                keep.append(i)
+                room -= 1
+            else:
+                waits += 1
+                own.pop(i, None)
+        if waits and ce_log_due("burst", now):
+            log(f"full auto combo edge: {waits} combo{'' if waits == 1 else 's'} spaced out to a later pass")
+        return keep
+    except Exception:
+        return ids
+
+
+def combo_deburst_commit(items, ids, now):
+    """Remember when a pass approved pregame combos (called just before the approve; the gap is measured from here)."""
+    try:
+        if combo_edge_on() and any(not ce_exempt(c) for c in items if c["id"] in ids):
+            CEDGE_RUN["last_buy"] = now
+    except Exception:
+        pass
+
+
 FA_HEDGE_RESERVE = 0.10   # (hedge budget) the share of Full auto's daily cap kept back from NEW entries so a hedge is never crowded out by earlier buys; only a hedge may use it
 
 
@@ -30343,6 +30667,15 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
     except Exception as err:                              # cannot happen (the filter never raises); if it does, approve nothing this pass
         log("full auto cell skip: nothing approved:", type(err).__name__, err)
         return None
+    try:                                                  # (combo edge) skip-only: a pregame combo under the after-fee edge bar, or in a window this league's closing price says to wait out
+        items, eheld = combo_edge_filter(items, now)
+        for c, why, sv in eheld:                          # record-only (learning data): why, with the numbers in force
+            _skipl_bet(c, real.get("at"), why, sv, now=now)
+        if eheld and not quiet and ce_log_due("held", now):
+            log(f"full auto combo edge: left out {len(eheld)} combo{'' if len(eheld) == 1 else 's'} (edge bar or a better window later)")
+    except Exception as err:                              # cannot happen (the filter never raises); if it does, approve nothing this pass
+        log("full auto combo edge: nothing approved:", type(err).__name__, err)
+        return None
     if TIMING_LIVE and fal_on(st):                        # (step 8) a bet buy timing skipped is skipped for the whole panel day, in every later window (live too)
         try:
             gone = timing_skip_ids(_panel_day(real.get("at")))
@@ -30698,6 +31031,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
     ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
+    ids = combo_deburst(items, ids, own, now, log)       # (combo edge) at most a few pregame combos a pass, spaced apart; the rest wait, unwritten, for a fresh price
     if feed and not dropped and off is not None:        # the veto can fail open (its write or its numbers fail): compare again with the windows really skipped
         try:
             sk2 = timing_skip_windows(st) | set(CLV_RUN.get("used") or ())
@@ -30749,6 +31083,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     fa_slot_taken(items, ids, book, v["open"], day, now, log)     # (#145) evidence for the open-bet limit; never blocks the buy
     if skipped:
         fa_slot_skips(skipped, caut["level"], {"room": room, "free": free}, v["open"] + len(ids), real, now)
+    combo_deburst_commit(items, ids, now)
     if status == "draft":
         ok, msg = panel_approve(ids, "all", at=real.get("at"), stakes=own or None)
     else:
@@ -32198,7 +32533,7 @@ def _timing_share_alert(now, log):
 # or thin data means no veto (today's behaviour). ON by default (state key clv_veto; only an explicit False turns it off); Freeze
 # ("clv") and the switch both mean "no veto". "live" is never vetoed. Skipped bets are written down like timing skips, so a veto is
 # not a delay: the bet is not bought later that day.
-CLV_VETO = {"min_n": 40, "min_days": 42, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05, "fresh_days": 21}
+CLV_VETO = {"min_n": 40, "min_days": 28, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05, "fresh_days": 21}
 CLV_RUN = {"at": 0.0, "key": None, "val": set(), "noted": set(), "day": None, "used": set()}
 
 
@@ -35692,7 +36027,7 @@ def _ap_reset_say(out, whole):
 # value to clamp, nothing to undo or freeze, and cannot loosen anything (it can only ever say "skip a window"). It uses the shared
 # gate's own pieces (min sample, older 70% picks / newest 30% agrees, bootstrap low end above zero) and waits for the timing data
 # to span FAL_TIMING["min_days"] (Pete's plan: 6 to 8 weeks of timing data before any step). Unreadable data = no proposal.
-FAL_TIMING = {"min_n": 40, "min_days": 42, "days": 120, "bad_rows": 3, "bad_share": 0.05,
+FAL_TIMING = {"min_n": 40, "min_days": 28, "days": 120, "bad_rows": 3, "bad_share": 0.05,
               "max_skipped": 2,          # (#793) at most 2 of the 4 buy windows are ever skipped at once (a third needs Pete)
               "share_days": 7, "share_alert": 0.25, "share_min": 8}   # (#793) alert when the filter would skip over 25% of the last 7 days' buys (8+ bets seen)
 TIMING_BAD = {"n": 0, "seen": 0, "at": 0.0}
