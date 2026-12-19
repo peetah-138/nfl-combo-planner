@@ -29834,7 +29834,7 @@ def _fa_unstamped_path():
 
 
 def _fa_unstamped_load():
-    """{row key: the panel day it was FIRST counted} for hedge rows whose "at" stamp cannot be read. A missing, unreadable or damaged file
+    """{row key: "DAY@WALLCLOCK#COUNT" (panel day first counted, real time written, identical lines then)} for hedge rows whose "at" stamp cannot be read. A missing, unreadable or damaged file
     is an empty map (every such row is then counted as first seen today: the conservative side, and the file heals on the next write)."""
     try:
         with open(_fa_unstamped_path(), encoding="utf-8") as f:
@@ -29846,6 +29846,7 @@ def _fa_unstamped_load():
 
 _FA_UNSTAMPED_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})@([0-9]+(?:\.[0-9]+)?)#([0-9]+)$")
 _FA_SOFT_CACHE_S = 60.0                                # how long an answer is kept when the memory file cannot be written
+_FA_UNSAVED = set()                                    # keys whose recorded (lowered) count could not be saved: the file still holds the older, higher count, so they count as first seen today until a save succeeds
 _FA_SCAN_SOFT = [False]                                # set by _fa_hedge_scan: the answer is sound but the memory file could not be written
 
 
@@ -29912,7 +29913,7 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
             cap_now = hedge_cap_now()
         by, anon, pending = {}, 0.0, False
         by_real, anon_real = {}, 0.0                     # the same sums over rows that RECORDED a cost (no stand-in at the hedge cap)
-        mem, occ, keys, changed, unst = None, {}, set(), False, []   # the first-seen memory of unstamped hedge rows (loaded only when one turns up)
+        mem, occ, keys, changed, unst, lowered = None, {}, set(), False, [], set()   # the first-seen memory of unstamped hedge rows (loaded only when one turns up)
         _FA_SCAN_STANDIN[0] = 0.0
         _FA_SCAN_SOFT[0] = False
 
@@ -29974,7 +29975,7 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
             for k, n in occ.items():
                 keys.add(k)
                 v = _fa_unstamped_parse(mem.get(k), day, now_)
-                if v is None or n > v[1]:                     # untrusted, or MORE identical lines than before (a new one): every copy counts today
+                if v is None or n > v[1] or k in _FA_UNSAVED:  # untrusted, MORE identical lines than before (a new one), or a lowered count that never reached the file (the stale count could hide a new copy): every copy counts today
                     mem[k] = _fa_unstamped_val(day, n, now_)
                     changed = True
                     occ[k] = -n
@@ -29983,6 +29984,7 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
                     occ[k] = -n                                # first seen today: counts today
                 if n < v[1]:                                   # fewer lines than before (a trim): keep its day, record the lower count
                     mem[k] = mem[k].rsplit("#", 1)[0] + "#%d" % n
+                    lowered.add(k)
                     changed = True
             for k, r in unst:
                 if occ[k] < 0 and _add(r):
@@ -29996,8 +29998,12 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
         if mem is not None and (changed or any(k not in keys for k in mem)):
             saved = _fa_unstamped_save(mem, keys, day)
             _FA_SCAN_SOFT[0] = not saved
+            if saved:
+                _FA_UNSAVED.clear()                        # the file now holds every recorded count
+            else:
+                _FA_UNSAVED.update(lowered)                # keep treating these as first seen today until a save succeeds
         _FA_SCAN_STANDIN[0] = round(max(0.0, total - (sum(by_real.values()) + anon_real)), 2)   # DISPLAY ONLY: what unpriced rows add at the hedge cap
-        return total, False, saved                       # (a failed memory write is counted as today's but never cached, so it is retried)
+        return total, False, saved                       # (a failed memory write is counted as today's and cached ~60 s only, so it is retried)
     except Exception:
         return float(fallback), True, False
 

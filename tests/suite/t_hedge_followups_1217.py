@@ -20,6 +20,7 @@ GOOD = json.dumps({"at": int(NOW), "ticker": "T1", "result": "hedged", "hedge_co
 
 
 def fresh(lines):
+    E._FA_UNSAVED.clear()
     for p in (MEM, MEM + ".tmp"):
         try:
             os.remove(p)
@@ -101,7 +102,8 @@ def memval(line, v):
     open(MEM, "w").write(json.dumps({E._fa_unstamped_key(line): v}))
 def old(n):
     return E._panel_day(NOW - n * 86400)
-ok("r1: a stored day with a wall clock from today is not believed as an earlier day", True)
+ok("r1: a stored earlier day is believed only when the wall clock backs it up",
+   E._fa_unstamped_parse("%s@%.0f#1" % (old(3), NOW - 3 * 86400), DAY, NOW) == (old(3), 1) and E._fa_unstamped_parse("%s@%.0f#1" % (old(3), NOW), DAY, NOW) is None)
 fresh([BAD]); memval(BAD, "%s@%.0f#1" % (old(3), NOW))
 ok("r1: stored earlier day but wall clock says today: counts", scan(DAY)[0] == 7.0)
 fresh([BAD]); memval(BAD, "%s@%.0f#1" % (old(3), NOW - 3 * 86400))
@@ -165,3 +167,45 @@ _rs = _iu.spec_from_file_location("R", os.path.join(os.environ["REPO"], "tools",
 rows_ = [{"kind": "combo", "would_do": "HOLD", "rules_did": "HOLD", "scored": 0}, {"kind": "hedge_unknown", "would_do": "HEDGE", "rules_did": "HOLD", "scored": 0}]
 txt = R.render(rows_, [], [])
 ok("r4: the report leaves the unknown row out of the HEDGE and disagree counts", "rows=1 " in txt and "hedge=0" in txt and "disagree=0" in txt)
+
+# ---- review 2: a lowered count that could not be saved must not hide a new identical line (tighten only)
+def memold(line, n):
+    open(MEM, "w").write(json.dumps({E._fa_unstamped_key(line): "%s@%.0f#%d" % (old(2), NOW - 2 * 86400, n)}))
+A3 = '{"at": null, "result": "hedged", "hedge_cost": 3.0}\n'
+def nosave():
+    E._fa_unstamped_save = lambda *a, **k: False
+def realsave():
+    E._fa_unstamped_save = real_save
+# stale memory says 3 old copies; the log is cut to 1 (save fails); then 2 new identical copies arrive: all 3 must count today
+fresh([A3]); memold(A3, 3)
+nosave()
+ok("s1: log cut to fewer copies, lowered count not saved: the old copy still ages out", scan(DAY)[0] == 0.0)
+open(E.SELL_LOG, "a").write(A3 + A3)
+r = scan(DAY)
+ok("s1: ...then new identical copies bring the count back to the stale value: all count today, not cached long", r[0] == 9.0 and r[2] is False)
+ok("s1: ...and the failed key stays marked while saves keep failing", len(E._FA_UNSAVED) == 1 and scan(DAY)[0] == 9.0)
+realsave()
+ok("s1: once a save succeeds the new copies keep counting today and the mark clears", scan(DAY)[0] == 9.0 and not E._FA_UNSAVED)
+ok("s1: ...and they age out the next day", scan(TOMORROW)[0] == 0.0)
+# the same through the cached read: the soft result is not kept beyond the short window
+fresh([A3]); memold(A3, 3)
+nosave(); E._FA_HEDGE_SPEND.update(key=None); E._FA_HEDGE_SPEND.pop("until", None)
+E._fa_hedge_spend_read3(DAY, 100.0)
+open(E.SELL_LOG, "a").write(A3 + A3)
+ok("s1: through the cached read the new copies count (the log changed, so the entry dropped)", E._fa_hedge_spend_read3(DAY, 100.0)[0] == 9.0 and "until" in E._FA_HEDGE_SPEND)
+realsave()
+# the log loses copies, the lower count IS recorded, then a new copy is added and counted
+fresh([A3, A3, A3]); memold(A3, 3)
+open(E.SELL_LOG, "w").write(A3)
+ok("s2: fewer copies: the old one still ages out", scan(DAY)[0] == 0.0)
+ok("s2: ...and the lower count is recorded", json.load(open(MEM))[E._fa_unstamped_key(A3)].endswith("#1"))
+open(E.SELL_LOG, "a").write(A3)
+ok("s2: a new copy is then counted (both copies count today)", scan(DAY)[0] == 6.0)
+# the 60 s cache drops when a line is added or the day changes
+fresh([A3]); memold(A3, 1)
+E._FA_HEDGE_SPEND.update(key=None); E._FA_HEDGE_SPEND.pop("until", None)
+ok("s3: first read", E._fa_hedge_spend_read3(DAY, 100.0)[0] == 0.0)
+ok("s3: repeat read is served from the cache (no rescan)", E._fa_hedge_spend_read3(DAY, 100.0)[0] == 0.0 and E._FA_HEDGE_SPEND["key"] is not None)
+open(E.SELL_LOG, "a").write(GOOD)
+ok("s3: a line added drops the cached answer", E._fa_hedge_spend_read3(DAY, 100.0)[0] == 10.0)
+ok("s3: a changed day drops the cached answer", E._fa_hedge_spend_read3(TOMORROW, 100.0)[0] == 0.0)
