@@ -55,7 +55,7 @@ CFG = {
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "audit_trail_off": False,  # KILL SWITCH for the per-bet audit trail (record-only): default False = a row per bought bet (why, prices, checks passed, exit) is kept for the report; True, junk or an unreadable settings file = nothing is written. Nothing reads it to decide anything
-    "fresh_sell_off": False,  # KILL SWITCH for the fresh-book automatic single sale (MONEY, price only): default False = on: before each automatic sale of a single bet, Smart Sell reads Kalshi's order book once and prices the fill-now order from that fresh bid (a refused try steps down at most 4 cents, never under the sale's own profit line), instead of the saved price that can be minutes old; if the book cannot be read it uses the saved price as before. True, junk or an unreadable settings file = exactly the old behaviour. Never sells more, never ignores Pause, hands-off or a manual sale.
+    "fresh_sell_off": False,  # KILL SWITCH for the fresh-book automatic single sale (MONEY, price only): default False = on: before each automatic sale of a single bet, Smart Sell reads Kalshi's order book once and prices the fill-now order from that fresh bid (a refused try steps down 1 cent per refusal, up to 2 cents before the 3-failure wait starts, never under the sale's own profit line), instead of the saved price that can be minutes old; if the book cannot be read it uses the saved price as before. True, junk or an unreadable settings file = exactly the old behaviour. Never sells more, never ignores Pause, hands-off or a manual sale.
     "combo_edge_off": False,  # KILL SWITCH for the combo edge (MONEY, skip-only): default False = Full auto leaves a pregame combo out when its price is a longshot under an adaptive floor or when it shows negative expected return after fees (modeled chance marked down by the settled hit rate) under an adaptive allowance, apart from a small share that still goes through so the evidence keeps arriving, and spaces combo buys a few per pass. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
     "pool_analysis_off": False,   # KILL SWITCH for the nightly pool analysis job (default False = ON; True, junk or an unreadable settings file = OFF = no run, the pack on disk just ages out). It only runs on the ONE install flagged `pool_analysis_host`; the result is read back only through the cell skip, which can only add skips.
@@ -10571,15 +10571,22 @@ def smart_sell_singles():
         if auto_cap_reached():
             log_decision(dict(rec, result="skipped", why="daily cap reached"))
             continue
+        _saved_bid = bid
         if fresh_sell_on():                           # (fresh sell) one fresh book read per attempt, priced from it; unreadable = the saved price, as before
             _fs = SELL_FAILS.get(x["t"])
             _fails = _fs["n"] if _fs and _fs.get("key") == (side, whole) else 0
+            _saved_bid = bid                          # the backoff bookkeeping keeps ONE price source (the saved bid): a fresh/stepped price there would look like a 2c move and end the wait early
             bid, ask, _skip = fresh_single_sale(x, side, bid, ask, floor, _fails, spring=bool(rec.get("spring")))
             if _skip:
+                log_decision(dict(rec, result="skipped", why=f"fresh price check: {_skip}"))
                 continue                              # the real book is under the sale's line right now: nothing sent, looked at again next pass
             if trading_paused() or hands_off(x["t"]) or manual_selling(x["t"]):
                 continue                              # re-read after the book read: Pause, hands-off and a manual sale still win
             rec.update(offer=round(x["n"] * bid, 2), ask=ask)
+            _sb_block, _sb_why = salebar_blocks(rec)  # the learned sale bar again, on the offer the order is really sent at (it can only be lower than the saved one)
+            if _sb_block:
+                log_decision(dict(rec, result="skipped", why=_sb_why))
+                continue
         sold, err = sell_single_now(x["t"], side, x["n"], bid)
         result = "sold" if sold else "check" if (err or "").startswith("check:") else "failed"
         _part = {}
@@ -10587,7 +10594,7 @@ def smart_sell_singles():
             _part = {"frac": round(max(0.0, min(1.0, sold / x["n"])), 4), "offer": round(sold * bid, 2)}   # the house layout: offer = the part sold, pays and cost = the FULL position, frac = the share sold (readers multiply by frac)
         log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140], **_part))
         if result == "failed":
-            sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)
+            sell_backoff_note(x["t"], side, whole, rec, err, bid=_saved_bid)
         else:
             SELL_FAILS.pop(x["t"], None)
         if sold:
@@ -18830,7 +18837,7 @@ def settings_page(all_games, days, counts):
                         + switch("friend_auto_off", "Turn OFF the friend setup's Full auto start (otherwise the first-run wizard on a new friend install may turn Full auto on after the risk tick, inside the friend's own small limits)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
-                        + switch("fresh_sell_off", "Turn OFF the fresh price check before an automatic sale of a single bet (otherwise Smart Sell reads Kalshi's order book once right before each such sale and prices the order from that fresh price, stepping down at most 4 cents after a refused try and never under the sale's own profit line; if the book cannot be read it uses the saved price. Turned off, the saved price is used as before. It never sells more and Pause, hands-off and manual sales still stop it)")
+                        + switch("fresh_sell_off", "Turn OFF the fresh price check before an automatic sale of a single bet (otherwise Smart Sell reads Kalshi's order book once right before each such sale and prices the order from that fresh price, stepping down 1 cent per refused try (up to 2 cents) and never under the sale's own profit line; if the book cannot be read it uses the saved price. Turned off, the saved price is used as before. It never sells more and Pause, hands-off and manual sales still stop it)")
                         + switch("combo_edge_off", "Turn OFF the combo edge brakes (otherwise Full auto skips a cheap longshot combo and a combo that is expected to lose money after fees, apart from a small share that still goes through so it can learn, and spaces its combo buys a few at a time)")
                         + switch("audit_trail_off", "Turn OFF the per-bet audit trail (otherwise each bought bet is written down once with why it was bought, the prices and checks at the time and how it ended, for a read-only report; it never decides, buys, sells or sizes anything)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")

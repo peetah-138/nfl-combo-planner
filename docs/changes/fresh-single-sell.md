@@ -7,7 +7,7 @@
 **What changes (only the automatic single sale, right before `sell_single_now`):**
 1. After every existing gate (decision, thin-market check, backoff, caps, sale bar), ONE `book_depth(ticker, max_age=0)` read (the same helper the live entry exit ladder uses; its own 10 s timeout) prices the order from the fresh bid on the side held. One read per attempt, no loop.
 2. `fresh_single_sale` returns nothing to send (the pass just looks again later) when the fresh book has no bid, is wider than `LIVE_SPREAD`, or the limit's value after fees is under the sale's own floor (the threshold `single_sell_reason` returned, so take profit / smart / lock-in / cut-loss lines are never undercut), or, for a bars-spring sale, under what was paid.
-3. A refused or "0 sold" try steps the NEXT limit down 1c per earlier refusal of the same sale (`SELL_FAILS[...]["n"]`), at most `FRESH_SELL["max_c"]` = 4c (the ladder's bound), and only while the floor above still holds.
+3. A refused or "0 sold" try steps the NEXT limit down 1c per earlier refusal of the same sale (`SELL_FAILS[...]["n"]`), so 0, 1 or 2c in practice (the 3-failure wait resets the count; `FRESH_SELL["max_c"]` = 4c is only the outer bound), and only while the floor above still holds.
 4. If the book cannot be read (or an account 429 cooldown is running: no extra read), the saved price is used exactly as before.
 5. Pause, a hands-off marker and a manual sale are re-read AFTER the book read; any one of them sends nothing.
 

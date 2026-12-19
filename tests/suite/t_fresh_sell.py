@@ -2,7 +2,7 @@
 # Fresh-book automatic single sale (MONEY path; Dec 18: an automatic single sale failed 5 times with "0 sold" because it priced off a saved bid up to 180 s old).
 # Kill switch `fresh_sell_off` (default False = on). Before each automatic single sale (smart_sell_singles -> sell_single_now) the book is read ONCE
 # (book_depth(max_age=0), the live entry ladder's read) and the IOC reduce-only order is priced from it; a refused try steps the limit down 1c per earlier
-# refusal, at most 4c, never under the sale's own profit line (the floor single_sell_reason returned) nor, for a spring sale, under what was paid; an
+# refusal (0-2c in practice: the 3-failure wait resets the count; 4c outer bound), never under the sale's own profit line (the floor single_sell_reason returned) nor, for a spring sale, under what was paid; an
 # unreadable book (or an account cooldown) = the saved price exactly as before; Pause / hands-off / manual sale are re-read after the book read.
 #  A  switch registered in all six places; default; tri-state reader
 #  B  end to end (network faked): fresh price used, one read per attempt, floor, fallback, step-down and its cap, wide/empty book, cooldown, switch off
@@ -38,13 +38,14 @@ def item(n=10, cost=5.6):
     return {"t": T, "kind": "spread", "sport": "nfl", "side": "yes", "label": "x", "n": n, "cost": cost, "chance": .9, "state": "live"}
 
 
-def world(M, flags=None, book="ok", fresh=0.95, ask=None, cached=0.95, fails=0, fill=None, pause_after_read=None, hands=None, manual=None, cooldown=0.0, raise_outcome=None):
+def world(M, flags=None, book="ok", fresh=0.95, ask=None, cached=0.95, fails=0, fill=None, pause_after_read=None, hands=None, manual=None, cooldown=0.0, raise_outcome=None, keep=False, real_bar=None):
     """One automatic pass over one held single (smart sell fires at the saved 0.95 bid: floor 8.4 for 10 contracts). Returns what happened."""
     f = dict(flags or {})
     M.kill_allows = lambda k: f.get(k) is not True
     M.MINE["peak"] = {}
     M.SPRING_HIT.clear()
-    M.SELL_FAILS.clear()
+    if not keep:
+        M.SELL_FAILS.clear()
     if fails:
         M.SELL_FAILS[T] = {"key": ("yes", 10), "n": fails, "level": 0, "until": 0}
     reads, orders, logs = [], [], []
@@ -82,6 +83,13 @@ def world(M, flags=None, book="ok", fresh=0.95, ask=None, cached=0.95, fails=0, 
     M.auto_cap_reached = lambda: False
     M.sell_held = lambda out: False
     M.salebar_blocks = lambda rec: (False, "")
+    if real_bar is not None:                              # the REAL salebar_blocks: only its inputs are set (a learned bar of real_bar; the margin = the offer / 10)
+        M.salebar_blocks = REAL_SB
+        M.SALEBAR_LIVE, M.ROLE_BACKUP = True, False
+        M._sbar_damaged = lambda: False
+        M._sbar_state = lambda: {"v": {"nfl": real_bar}, "frozen": {}}
+        M.league_key = lambda t: "nfl"
+        M.knob_sale_expect = lambda rec: (rec["offer"], 10.0)
     M.more_settings = lambda: {"a": False, "b": False}
     M.more_eval = lambda x, m: {"a": {"would": False}, "b": {"would": False}, "q": 0.4, "age": 0, "bid": None, "ask": None}
     M.more_shadow = lambda *a, **k: None
@@ -94,6 +102,8 @@ def world(M, flags=None, book="ok", fresh=0.95, ask=None, cached=0.95, fails=0, 
 
 
 def scenarios(M):
+    global REAL_SB
+    REAL_SB = M.salebar_blocks
     r = {}
     base = world(M, fresh=0.92)
     r["fresh_price"] = base["price"] == 92 and base["reads"] == 1 and len(base["orders"]) == 1 and len(base["sold"]) == 1
@@ -136,6 +146,17 @@ def scenarios(M):
     # nothing to sell (saved bid under the line): no read at all
     nn = world(M, cached=0.70, fresh=0.95)
     r["no_sale_no_read"] = nn["reads"] == 0 and not nn["orders"]
+    # B1: the learned sale bar (real salebar_blocks, bar 0.93): the saved 0.95 offer passes it (0.95), the fresh 0.92 one does not (0.92) -> nothing sent, a logged skip
+    sbk = world(M, fresh=0.92, real_bar=0.93)
+    r["bar_fresh_blocks"] = sbk["reads"] == 1 and not sbk["orders"] and any("bar" in str(l.get("why", "")).lower() or "m=" in str(l.get("why", "")) for l in sbk["logs"] if l.get("result") == "skipped")
+    sbp = world(M, fresh=0.94, real_bar=0.93)
+    r["bar_fresh_passes"] = sbp["price"] == 94 and len(sbp["orders"]) == 1
+    # B2: three refusals (fresh 93, 92, 91 books) must leave the wait whole: the bookkeeping bid is the saved one, so no fresh-vs-saved gap ends it early
+    M.SELL_FAILS.clear()
+    for fr in (0.93, 0.92, 0.91):
+        world(M, fresh=fr, fill=0, keep=True)
+    left = M.sell_backoff_left(T, "yes", 10, bid=0.95)
+    r["backoff_whole"] = left > 15 and abs(left - (M.SELL_FAILS[T]["until"] - time.time())) < 1.0 and M.SELL_FAILS[T].get("moves", 0) == 0   # the full wait (39 s with no spread known here, 21 s with one)
     return r
 
 
@@ -171,7 +192,7 @@ E = load(SRC, "E")
 R = {}
 section("B", lambda: R.update(scenarios(E)))
 for k in ("fresh_price", "body", "offer_logged", "fresh_higher", "below_floor", "near_floor_ok", "unreadable", "empty_book", "wide_book", "switch_off", "cooldown",
-          "step_down", "step_cap", "step_floor", "refused_counts", "check_once", "pause_after_read", "hands_off_after_read", "manual_after_read", "no_sale_no_read"):
+          "step_down", "step_cap", "step_floor", "refused_counts", "check_once", "pause_after_read", "hands_off_after_read", "manual_after_read", "no_sale_no_read", "bar_fresh_blocks", "bar_fresh_passes", "backoff_whole"):
     ok("B/C " + k, R.get(k) is True, R.get(k))
 
 
@@ -207,6 +228,8 @@ MUTANTS = [
     ("switch ignored", 'return kill_allows("fresh_sell_off") is True', 'return True', ("switch_off",)),
     ("junk counts as on", 'return kill_allows("fresh_sell_off") is True', 'return kill_allows("fresh_sell_off") is not False', ("A7",)),
     ("limit still the saved price", 'rec.update(offer=round(x["n"] * bid, 2), ask=ask)', 'rec.update(ask=ask)', ("offer_logged",)),
+    ("bar not re-checked", '_sb_block, _sb_why = salebar_blocks(rec)  # the learned sale bar again', '_sb_block, _sb_why = False, ""  # the learned sale bar again', ("bar_fresh_blocks",)),
+    ("backoff uses the fresh bid", 'sell_backoff_note(x["t"], side, whole, rec, err, bid=_saved_bid)', 'sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)', ("backoff_whole",)),
     ("spring cost line dropped", '(spring and net < float(x.get("cost") or 0) - 1e-9)', 'False', ("D1",)),
 ]
 for name, old, new, keys in MUTANTS:
