@@ -267,9 +267,43 @@ def Ical():
         shadow("same%d" % i, "gsame", hit=0)
     w = [r for r in E.rs_cal_rows(NOW - 5 * DAY, 1000, 0.22) if r[5] < 0.5]
     ok("I17c ten candidates of one game weigh about one in all", len(w) == 10 and abs(sum(r[5] for r in w) - 1.0) < 1e-9, len(w))
+    for i in range(5):
+        shadow("pc%d" % i, "gpost", mult=12.0, hit=0)              # a game with 5 cheap longshots under the floor ...
+        shadow("pk%d" % i, "gpost", hit=0)                         # ... and 5 candidates over it
+    pw = [r[5] for r in E.rs_cal_rows(NOW - 5 * DAY, 1000, 0.22) if r[5] > 0.15 and r[5] < 0.25]
+    ok("I17d the game weight counts only the candidates the floor lets through: 5 of 10 stay, so they weigh 1/5 each (one in all), not 1/10", len(pw) == 5 and abs(sum(pw) - 1.0) < 1e-9, pw)
+    E.store_x("delete from rank_shadow where game = 'gpost'")
     E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
     v = E.ce_read(NOW)
     ok("I18 ce_read: calibration under the prior (4 hits in ~50 at 20%), and the floor inside its range", 0.5 <= v["cal"] < E.CEDGE["cal_prior"] and 0.15 <= v["floor"] <= 0.30, v)
+    E.store_x("delete from rank_shadow")
+    E.store_x("delete from timing_log"); E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
+    v0 = E.ce_read(NOW)
+    ok("I18b no evidence at all: the allowance is a_prior for both groups, calibration the prior, the floor its start", E.ce_allowance([], NOW)[0] == E.CEDGE["a_prior"] and v0["allow"] == {"2": E.CEDGE["a_prior"], "3+": E.CEDGE["a_prior"]}
+       and abs(v0["cal"] - E.CEDGE["cal_prior"]) < 1e-12 and abs(v0["floor"] - E.CEDGE["ls_start"]) < 1e-12, v0)
+    # ce_read's calibration and allowance read only candidates at or above the floor, one per candidate per day, a game's crowd weighted down
+    for i in range(30):
+        shadow("cheapL%d" % i, "gcl%d" % i, mult=12.0, hit=0, chance=0.08, net=-1.0)         # price 0.083, far under any floor: would drag calibration down
+    for i in range(30):
+        shadow("dupW", "gdw", hit=1, chance=0.25, net=0.30)                                   # one candidate seen on 30 passes
+    for i in range(30):
+        shadow("crowd%d" % i, "gcrowd", hit=0, chance=0.25, net=-1.0)                        # thirty candidates of one game, all lost
+    for i in range(8):
+        shadow("ok%d" % i, "gok%d" % i, hit=1, chance=0.25, net=0.30)
+    E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
+    seen = {}
+    real_rows = E.rs_cal_rows
+    E.rs_cal_rows = lambda since, limit, floor=0.0: (seen.update(floor=floor), real_rows(since, limit, floor))[1]
+    try:
+        v = E.ce_read(NOW)
+    finally:
+        E.rs_cal_rows = real_rows
+    rows = E.rs_cal_rows(NOW - 5 * DAY, 1000, seen.get("floor", 0.0))
+    ok("I21 ce_read asks for calibration rows with its floor (no cheap longshots, no repeats, one game's crowd weighs about one)",
+       seen.get("floor", 0.0) >= 0.15 and len(rows) == 8 + 1 + 30 and abs(sum(r[5] for r in rows if r[5] < 0.5) - 1.0) < 1e-9, (seen, len(rows)))
+    # 8 hits at 25% (weight 1 each) + the duplicated winner (1) outweigh the crowd (about 1 in all): the calibration reads well above the prior;
+    # without the floor, the repeats or the game weight it would sit far lower
+    ok("I22 calibration leans on the good rows", v["cal"] > E.CEDGE["cal_prior"], v)
     E.store_x("delete from rank_shadow")
     for i in range(60):
         shadow("w%d" % i, "gw%d" % i, hit=1, chance=0.25, net=0.30, n_legs=2)
@@ -305,9 +339,9 @@ def H():
     items = [combo(i) for i in range(10)]
     rows_lose = [(NOW - DAY - k, 5.0, -0.5) for k in range(45)]
 
-    def shadow(cand, game, mult=4.0, hit=0, day="2026-12-01"):
+    def shadow(cand, game, mult=4.0, hit=0, day="2026-12-01", chance=0.2, net=None):
         E.store_x("insert into rank_shadow(ts, day, game, cand_id, kind, n_legs, chance_model, pay_mult, hit, net_per_dollar) values(?,?,?,?,?,?,?,?,?,?)",
-                  (NOW - DAY, day, game, cand, "combo", 2, 0.2, mult, hit, None))
+                  (NOW - DAY, day, game, cand, "combo", 2, chance, mult, hit, net))
 
     def seed(kind):
         E._rs_table(); E.store_x("delete from rank_shadow")
@@ -319,6 +353,21 @@ def H():
         elif kind == "game":
             for i in range(10):
                 shadow("x%d" % i, "same")
+        elif kind == "post":                         # one game: 5 cheap longshots and 5 over the floor
+            for i in range(5):
+                shadow("pc%d" % i, "gp", mult=12.0)
+                shadow("pk%d" % i, "gp")
+        elif kind == "ce":                           # cheap longshots that lost, a crowd of one game that lost, repeats of a winner, and some clean winners
+            for i in range(30):
+                shadow("cheapL%d" % i, "gcl%d" % i, mult=12.0, hit=0, chance=0.08, net=-1.0)
+            for i in range(30):
+                shadow("crowd%d" % i, "gcrowd", hit=0, chance=0.25, net=-1.0)
+            for i in range(8):
+                shadow("ok%d" % i, "gok%d" % i, hit=1 if i < 2 else 0, chance=0.25, net=0.30)
+
+    def ce_now():
+        E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
+        return E.ce_read(NOW)
 
     def through_share(share=0.2, n=200, kind="bar"):
         old = E.CEDGE["share"]; E.CEDGE["share"] = share
@@ -373,6 +422,12 @@ def H():
          lambda: (seed("dup"), len(E.rs_cal_rows(NOW - 5 * DAY, 100, 0.0)) == 1)[1]),
         ("M32 one game's candidates all count in full", "rs_cal_rows", 'm = 1.0 / per[(r["day"], r["game"])]', "m = 1.0",
          lambda: (seed("game"), abs(sum(r[5] for r in E.rs_cal_rows(NOW - 5 * DAY, 100, 0.0)) - 1.0) < 1e-9)[1]),
+        ("M34 ce_read's calibration reads rows without the floor", "ce_read", "rs_cal_rows(since, CEDGE[\"cal_rows\"], floor)", "rs_cal_rows(since, CEDGE[\"cal_rows\"], 0.0)",
+         lambda: (seed("ce"), 0.83 < ce_now()["cal"] < 0.87)[1]),
+        ("M35 ce_read's calibration drops the game weight", "ce_read", "cal.append((ts, ch, hit, w))", "cal.append((ts, ch, hit, 1.0))",
+         lambda: (seed("ce"), 0.83 < ce_now()["cal"] < 0.87)[1]),
+        ("M37 the game weight counts candidates the floor removed", "rs_cal_rows", 'for r in kept:\n        per[', 'for r in rows:\n        per[',
+         lambda: (seed("post"), abs(sum(r[5] for r in E.rs_cal_rows(NOW - 5 * DAY, 100, 0.22)) - 1.0) < 1e-9)[1]),
         ("M16 de-burst has no cap", "combo_deburst", "elif room > 0:", "elif True:",
          lambda: len(E.combo_deburst(items, [c["id"] for c in items], {}, NOW + 1e6)) == E.CEDGE["burst_n"]),
         ("M17 de-burst has no gap", "combo_deburst", 'room = CEDGE["burst_n"] if now - CEDGE_RUN["last_buy"] >= CEDGE["burst_gap"] else 0', 'room = CEDGE["burst_n"]',

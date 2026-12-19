@@ -66,7 +66,7 @@ CFG = {
     "slate_manage_live": False,   # RETIRED (replaced by the kill switch slate_manage_live_off; nothing reads this key). Was: OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
-    "rank_shadow": True,  # (#172) rank shadow: price-edge rank vs calibrated-EV rank for every candidate; only the combo edge reads its settled combo rows (rs_cal_rows: calibration and recovery evidence), nothing else does; false = off
+    "rank_shadow": True,  # (#172) rank shadow: price-edge rank vs calibrated-EV rank for every candidate; only the combo edge reads its settled combo rows (rs_cal_rows: calibration and recovery evidence), nothing else does; false = off (and then the combo edge calibration and allowance decay back to their priors as the evidence ages out)
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
@@ -29930,14 +29930,20 @@ def rs_cal_rows(since, limit, floor=0.0):
     rows = store_rows_strict(
         "select cand_id, day, game, max(ts) ts, n_legs, chance_model, pay_mult, hit, net_per_dollar from rank_shadow where kind='combo' and n_legs > 1 "
         "and hit in (0, 1) and chance_model > 0 and pay_mult > 1 and ts >= ? group by day, cand_id order by ts desc limit ?", (since, limit))
-    per = {}
-    for r in rows:
-        per[(r["day"], r["game"])] = per.get((r["day"], r["game"]), 0) + 1
-    out = []
-    for r in rows:
+    kept = []
+    for r in rows:                                            # the floor first, so the game weight counts only the candidates that stay (a game's cheap longshots do not dilute its weight)
         try:
             if 1.0 / float(r["pay_mult"]) < floor - 1e-12:
                 continue
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+        kept.append(r)
+    per = {}
+    for r in kept:
+        per[(r["day"], r["game"])] = per.get((r["day"], r["game"]), 0) + 1
+    out = []
+    for r in kept:
+        try:
             net = r["net_per_dollar"]
             m = 1.0 / per[(r["day"], r["game"])]
             out.append((r["ts"], float(r["chance_model"]), int(r["hit"]), None if net is None else max(-1.0, min(CEDGE["clip_roi"], float(net))),
@@ -67216,7 +67222,7 @@ PP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,29}")    # same as tools/pool
 PP_HEX64 = re.compile(r"[0-9a-f]{64}")
 PP_PART = r"(?![.\-])[\w.\-]+"      # one part of OWNER/NAME: never starts with . or - (so never ., .. or an option)
 PP_REPO = re.compile(PP_PART + "/" + PP_PART, re.ASCII)
-PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)(" + PP_PART + "/" + PP_PART + r"?)(?:\.git)?/?")
+PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)(" + PP_PART + "/" + PP_PART + r"?)(?:\.git)?/?", re.ASCII)
 PP_CHECKOUTS = ("~/nfl-combo-planner", "~/dev/nfl-combo-planner", "~/Projects/nfl-combo-planner")     # where the app looks for the git checkout (the updater does not ship tools/)
 PP_KEY = "~/combo_analyst.key"
 PP_GH = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh")
