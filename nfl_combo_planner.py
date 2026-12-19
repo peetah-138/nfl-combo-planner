@@ -53436,7 +53436,8 @@ def dbg_view():
 # `health_digest_off` (default False = on; True, junk or an unreadable settings file = no row). Written from the guard's own low-priority thread.
 HD = {"keep_days": 14, "max_rows": 600, "every": 3600.0,
       "boot": time.time(), "since": 0.0, "last_at": 0.0, "started": False, "hooked": False, "rows": 0, "errs": 0,
-      "acc": {}, "base": {}, "cnt": {"errors": 0, "sizing_blocked": 0}}
+      "acc": {}, "base": {}, "cnt": {"errors": 0, "sizing_blocked": 0}, "samp": []}
+HD_SAMP_MAX = 3                                   # (#1377) at most this many DISTINCT "ExceptionType@function" labels kept per hour row
 HD_ERR_RX = re.compile(r"Traceback|\b[A-Za-z]+(?:Error|Exception)\b")
 
 
@@ -53456,11 +53457,32 @@ def hd_count(name, n=1):
         pass
 
 
-def hd_note_error(msg):
-    """Called by console_note: count a line that names a Traceback or an exception type. The text is not kept."""
+def hd_sample(etype, where):
+    """(#1377) RECORD ONLY, display-only: keep a tiny per-hour sample of what the errors were, as "ExceptionType@function" (an exception type name and a
+    function name, both cut to plain identifier characters; never message text, amounts, keys, balances or identity). Up to HD_SAMP_MAX distinct
+    labels per hour row. Nothing that decides reads it. Never raises."""
     try:
-        if HD_ERR_RX.search(msg if isinstance(msg, str) else str(msg)):
+        t = re.sub(r"[^A-Za-z0-9_]", "", str(etype or ""))[:40] or "Error"
+        w = re.sub(r"[^A-Za-z0-9_<>]", "", str(where or ""))[:40] or "?"
+        lab = f"{t}@{w}"
+        if lab not in HD["samp"] and len(HD["samp"]) < HD_SAMP_MAX:
+            HD["samp"].append(lab)
+    except Exception:
+        pass
+
+
+def hd_note_error(msg):
+    """Called by console_note: count a line that names a Traceback or an exception type. The text is not kept; only the matched type name and the
+    name of the function that logged the line go into the hour's tiny sample (#1377)."""
+    try:
+        m = HD_ERR_RX.search(msg if isinstance(msg, str) else str(msg))
+        if m:
             HD["cnt"]["errors"] = HD["cnt"].get("errors", 0) + 1
+            try:
+                where = sys._getframe(2).f_code.co_name        # console_note's caller
+            except Exception:
+                where = "?"
+            hd_sample(m.group(0), where)
     except Exception:
         pass
 
@@ -53521,12 +53543,20 @@ def hd_fills(since, until):
         return 0, 0
 
 
-def _hd_sink(name):
-    """Count into the digest copy that is currently installed (module-global, so a reloaded engine never chains a second hook)."""
+def _hd_sink(name, exc_type=None, tb=None):
+    """Count into the digest copy that is currently installed (module-global, so a reloaded engine never chains a second hook). With an exception
+    type and traceback, also keeps its type name and the innermost function name as the hour's tiny sample (#1377)."""
     try:
         f = getattr(threading, "_hd_sink", None)
         if f:
-            f(name)
+            where = None
+            try:
+                while tb is not None and tb.tb_next is not None:
+                    tb = tb.tb_next
+                where = tb.tb_frame.f_code.co_name if tb is not None else None
+            except Exception:
+                where = None
+            f(name, getattr(exc_type, "__name__", None) if exc_type else None, where)
     except Exception:
         pass
 
@@ -53538,19 +53568,19 @@ def hd_install():
         return
     HD["hooked"] = True
     try:
-        threading._hd_sink = lambda name: hd_count(name)
+        threading._hd_sink = lambda name, etype=None, where=None: (hd_count(name), hd_sample(etype, where) if etype else None)
         if getattr(sys.excepthook, "_hd_hook", False):
             return
         old_sys, old_thr = sys.excepthook, getattr(threading, "excepthook", None)
 
         def sys_hook(*a):
-            _hd_sink("errors")
+            _hd_sink("errors", a[0] if len(a) > 0 else None, a[2] if len(a) > 2 else None)
             return old_sys(*a)
         sys_hook._hd_hook = True
         sys.excepthook = sys_hook
         if old_thr is not None and not getattr(old_thr, "_hd_hook", False):
             def thr_hook(args):
-                _hd_sink("errors")
+                _hd_sink("errors", getattr(args, "exc_type", None), getattr(args, "exc_traceback", None))
                 return old_thr(args)
             thr_hook._hd_hook = True
             threading.excepthook = thr_hook
@@ -53580,6 +53610,9 @@ def hd_row(now, dbg=None):
         except Exception:
             free = None
     d["disk"] = hd_disk_bucket(free)
+    if HD["samp"]:
+        d["samples"] = list(HD["samp"])               # (#1377) display-only labels, at most HD_SAMP_MAX
+    HD["samp"] = []
     HD["base"] = {k: v for k, v in tot.items() if isinstance(v, (int, float))}
     return d
 
