@@ -2,6 +2,136 @@
 
 _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in release" sections folded from docs/changes, newest folds at the top of this file. Includes the shared pool (pool-sharing) client and analysis, recorders and kill switches. Index: `CLAUDE.md`._
 
+### Added in release 2026.12.18.211 (folded from docs/changes)
+
+In plain English: the live entry trade now cuts its size after a run of losing stops, waits longer before it sells on a stop, and rests a market after a loss (#1369). Full auto's combo buys skip cheap longshots and combos offered at too little of fair, and no longer buy in bursts (#1370, with review nits in #1373). Every bet now leaves one record-only audit row (#1372). Two small hedge follow-ups ride along (#1363, #1366). New kill switches, each default on, turning the new behaviour off when set to true: `ltt_spring_off`, `combo_edge_off`, `audit_trail_off`. No new automatic money movement beyond the existing gates; #1369 and #1370 each passed Opus money review.
+
+#### Live entry trade: per-trade brake, smarter stop, cooldown, stop regret (issue #1367)
+
+**Section:** In-game trading S2 (`docs/claude/in-game-trading.md`, live entry trade)
+
+MONEY-GATED: reviewed by Opus before merge. Audit of 12-11..12-18: the live entry trade (E3 cells) lost 8 of 8 live trades (NHL 4, NCAAMB 4). All exited by the 15c stop,
+average -34c a contract on an average cost of 66c. Stops filled 16-32c under entry (one IOC at the bid on a thin book), 3 of the 8 picks then won, and the same
+tickers were re-entered after unfilled takedowns. The old brake (halve per 30 closed trades while the net is negative) never acted.
+
+New kill switch `ltt_spring_off` (default False = new behaviour on; True, junk or unreadable = exactly the old behaviour; the backup Pi never runs it). Registered in
+SHARED_KEYS, WATCHER_SYNCED, watcher SYNCED, watcher SET_KEYS, settings.js `tgl` row and DEFAULTS + the engine `switch()`.
+
+- **Brake** (`ltt_brake_k`): every closed live trade counts at once. Over the last `brake_n` (12) closes inside `brake_s` (3 days), while their net is below zero,
+  k = (losses - wins) / 3 halvings, capped at `brake_max` (3), taking the larger of the league's own and the pool of every league on the same strategy
+  (`ltt_pool_tally`). Eight straight stop-outs is about 2.7 halvings. It recovers with wins and with time. It never reaches zero: the sizing-off path floors the
+  share at `explore_frac` (3%), and the sized path keeps its existing `hard_min` / `slice_lo` floors. A pre-spring tally is read once as its totals
+  (`_ltt_seed`, losing records only). `ltt_tally_add` keeps the `recent` list.
+- **Entry tightening**: a spread cap (`entry_spread_c`, 4c) in `ltt_signal_ok` and a fresher book (`book_age`, 3 s) for entries.
+- **Stop** (`ltt_stop_gate`, `ltt_exit_ladder`): the plain stop rule (bid at or under entry - 15c) still decides WHEN to look. Then a drop of 30c or more sells at once;
+  otherwise `stop_need` (2) reads at least `stop_gap` (3.5 s) apart inside a `stop_spread_c` (5c) two-sided quote must agree, a wide or one-sided quote resets the
+  count, and a stop that has stood `stop_wait_s` (20 s) sells whatever the quote looks like (a guard that can wait forever loosens itself). An unreadable or one-sided book never clears the stop's memory (only a readable bid above the stop line does) and confirms nothing, but the stop's clock keeps
+  running: once it has stood 20 s and the book still cannot be read, the stop sells blind: it goes through the same IOC ladder as any stop, priced from the last bid read, steps down up to 4c after refused ladders, and repeats every 6 s until it fills.
+  Restart note: the stop memory lives in process memory only, so after a restart a stop in progress starts a fresh 20 s clock; the fast 6 s retry itself comes from the trade's recorded `exit_why`, so it survives a restart. The sale is a short IOC ladder: one try at the middle of the gap when it is 3c or wider, then a FRESH book; if the bid has climbed back over the
+  stop line the rest stays held, else the rest sells at the fresh bid (stepping down at most 4c after earlier refused ladders). A refused stop looks again after
+  `stop_retry_s` (6 s) instead of 30 s. Pause is re-read between steps and an unknown outcome (`check:`) stops the ladder and is never resent.
+- **No resting stop**: V2 refuses resting reduce-only orders and a resting sell would be a plain ask that can open a NO position, so every step is IOC.
+- **Cooldown** (`ltt_cooldown_left`): after a stop-out the market rests `cd_base` (5 min) + `cd_per_loss` (40 min) x the share of the stake lost, times the number of
+  stop-outs there that day, capped (`cd_cap` 1 h per stop, `cd_day_cap` 2 h). After an unfilled takedown it rests `unf_base` (60 s), doubling per repeat inside 30 min,
+  capped at 10 min (`ltt_finish_entry` now stamps `done_at`). It only delays entries (`ltt_scan`, `ltt_floors`), never an exit.
+- **Stop regret** (`ltt_regret_pass`, record only): once a stopped market settles (public `_market_results`, every 5 min, within 12 days, before `ltt_prune`) the
+  trade gets `held_result` and `stop_saved_c` (cents a contract the stop saved vs holding to settlement; negative = it cost), the tally gets `stops_n`,
+  `stops_won`, `stops_saved_c`, and a "live stop regret" decision row is written with no amounts. `ltt_regret_summary` reads it for audits. Nothing trades on it.
+  Closed stops also record `stop_bid_c`, `stop_level_c`, `stop_spread_c`, `exit_avg_c`, `stop_post` (live posterior if readable).
+
+Review notes: the brake can let the live share rise above the old sizing when the lifetime tally is negative but the recent 12-close / 3-day window is clean (intended recovery), and the 3% exploration floor means a small live share continues where the old code would have stopped.
+
+Known gap, not widened here: `ltt_evidence` scores E3 on hold-to-settlement (`settle_net_c`), but live trades apply the 15c stop the shadow record never priced in,
+and `live_entry_shadow` has no stop-path column. The regret record is the first data to judge that; a posterior-gated stop is a separate decision.
+
+Tests: `t_ltt_spring.py` (registration, brake, stop gate, ladder, cooldown, regret, an end-to-end `ltt_manage_held` section, a numeric sized-path section, and mutants that run the mutated functions); the existing `t_live_entry_trade.py` and `t_ltt_sizing.py` still pass.
+
+ROADMAP: none
+
+Note: the 6 s retry follows the trade's recorded `exit_why`, so while it still reads "stop" a non-stop exit (horizon, retrace, state event) may also go out at +6 s instead of +30 s; that is harmless (it is one more look, never a second order while one is working).
+
+#### Combo edge: longshot floor, after-fee bar, de-burst (issue #1368)
+
+**Section:** Full auto and autopilot (docs/claude/full-auto-and-autopilot.md), the combo buy path.
+
+Why: in the audit of 12-11..12-18 Full auto bought 25 of 46 pregame combos in the 04:00 PT hour (6-24h before the start, in bursts 10-15s apart), and for all 45 settled combos the fee-inclusive price (cost / pays) was above the model chance `p_first` by 1.1-2.3c. `p_first` is the sharp books' devigged chance (Monte Carlo over `s["fair"]`), NOT Kalshi's price, and `cost` includes fees, so this is a real after-fee deficit. Root cause: `combo_cutoff` accepts 95% of fair, about -5% before fees, and nothing looked at buy time. Realized ROI was -4% (2 legs) and -18% (3+ legs). Average closing-line value by window: 6-24h NHL -3.3 pts (n=14), NCAAMB -4.3 (n=12), NBA -8.1 (n=5); 1-6h was better.
+
+Skip-only parts behind ONE kill switch `combo_edge_off` (default False; True, junk or an unreadable settings file = off = the old rules). Registered in CFG/DEFAULTS, `SHARED_KEYS`, `WATCHER_SYNCED`, both watcher lists, settings.js and the engine `switch()`. The per-league buy-window wait of the first draft is dropped (the skip record only receives CLV, never wins or losses, so it cannot judge a wait on money).
+- **Longshot floor** (`ce_longshot_floor`): a combo priced under the floor (dollars paid per dollar it pays) is held, a spring between 0.15 and 0.30 moved by the decayed return of cheap settled combos; a hashed 10% share still goes through.
+- **Bar** (`ce_required_pct`, `ce_allowance`, `ce_cal_factor`): the share of fair a combo must be offered at is `(1 - allowance) * (1 + fee on the price) / calibration`, never more than 1.12 (`pct_cap`), well inside the 1.30 COMBO_SUSPECT ceiling, so thin or prior-only evidence is a spring and never a wall. A hashed 20% share of bar-held combos is still bought (`ce_through`, sha256 of the combo-edge-v1 salt, kind and `cell_bet_key`, like cell_through) so the evidence keeps growing.
+- **Evidence**: real settled auto combos from the timing log plus settled rank_shadow combo candidates (held or not, so held kinds can recover). Calibration counts only candidates at or above the floor, one row per candidate per day, weighted by 1 / candidates of that game, clamped to 0.5-1.10, half-life 21 days. The read is `rs_cal_rows`, the one named exception to the rank_shadow read ban (t_rank_shadow F whitelists it, and checks only `ce_read` calls it).
+- **De-burst** (`combo_deburst`, `combo_deburst_commit`): at most 3 pregame combos per pass and 90 seconds between approving passes. The rest stay on the panel, unwritten, and are seen again on fresh prices.
+
+Never touches: Pete's limits, Pause, the daily cap, the manual panel, full-slate and double-down combos, in-game buys, any sale. Skip-only: never adds, resizes or loosens. Held combos are written as record-only `skip_note` rows under their own source `combo_edge` (not the autopilot filter's). The skip record only learns CLV, so nothing here claims it measures profit.
+
+Also: `CLV_VETO["min_days"]` and `FAL_TIMING["min_days"]` go from 42 to 28 days so the existing bucket-wide timing skip and CLV veto can act on the data we have.
+
+Known limits: the bar is checked at pass time only; it relies on the maker-ratio-estimated `pct` and the standard fee formula; the evidence is cached 5 minutes.
+
+Tests: `t_combo_edge.py` (switch in all six places, allowance, filter with the cap and exploration shares, evidence reader, calibration, de-burst, wiring, mutants that must pass on real code and fail on the mutant).
+
+ROADMAP: none
+
+#### Combo edge review nits (follow-up to #1370 and the 210 pool panel reviews)
+
+**Section:** Full auto and autopilot (docs/claude/full-auto-and-autopilot.md), the combo edge evidence reader.
+
+- **One money-path tweak:** `rs_cal_rows` now counts a game's candidates AFTER the longshot-floor filter when it weights each row (1 / candidates of that game). Before, a game's cheap longshots under the floor still diluted the weight of its kept candidates. The bar still never asks for more than 1.12 of fair (`pct_cap`); the tests that prove it are unchanged and pass.
+- Tests (`t_combo_edge.py`): `ce_read` calibration ignores sub-floor and repeated candidates and down-weights a game's crowd (mutants M34, M35, M37); with no evidence the allowance is `a_prior` (I18b).
+- Docs: `docs/claude/hedge-and-measurement.md` and the `rank_shadow` setting comment now say `rs_cal_rows` feeds the combo edge, and that turning `rank_shadow` off lets calibration and the allowance decay to their priors.
+- Tiny: `PP_REMOTE_REPO` is ASCII-only (`re.ASCII`); the pool panel uses `...` everywhere (one `…` removed); Settings says "this Mac".
+- Known, not changed: the allowance's shadow rows pass `(ts, w, net * w)` but `ce_allowance` divides the weight back out, so the game weight has no effect on the allowance (only on calibration). Changing that is a money decision, left for a design pass.
+
+ROADMAP: none
+
+#### Per-bet audit trail (record only)
+
+Issue: #1371.
+
+##### What it is
+
+Every bet the app makes now gets one row in a new history table, `audit_trail`, so a later look can answer "why did we make this bet, what did the books and Kalshi think at the time, which checks did it pass, and how did it end" by kind of bet and by exploration share. A small read-only report, `tools/audit_trail_report.py`, prints counts, win rates and cents per contract by kind and by exploration versus normal.
+
+Nothing decides from it. No buy, sale, size, gate or learner reads the table, and `tests/suite/t_audit_trail.py` scans the engine to keep it that way.
+
+##### What a row holds
+
+- Kind: combo, single, full slate, double down, live entry (from the panel mode and the bet's own marks), the league, the number of legs, the origin and the engine's reason text.
+- Price paid in cents per contract, and the order book at the buy (best bid, best ask, gap) from the cached book, kept only when it was read within five minutes of the buy; the column `book_lag` says how far. A combo keeps the widest leg gap and the product of the legs' mid prices.
+- Three chances side by side: our model's, the books' devigged consensus (the legs' `fair_book`, now kept on each leg of a candidate) and Kalshi's (the legs' prices and mids). A leg the books do not list leaves the consensus empty.
+- Which checks it passed: combo edge (`pass`, `through-bar`, `through-longshot`, `held-*` for a bet the check would have left out, `exempt`, `off`), the skipped-cell check, the closing-price veto (read from its cache, never recomputed) and, for live entries, the brake state (halvings and closed trades). `explore` is 1 when the bet is in the small share that a skipping check lets through so evidence keeps coming.
+- The exit: `settle` (held to the end), `sold`, `stop` (a loss cut), `hedged` or `open`, with the exit price, what holding would have paid and, for sales, the regret (held minus sold, in cents per contract). Net is before fees.
+
+The checks are re-judged with the same pure functions when a bet is first seen (a few minutes after the buy), not stored from the buy path, so the buy path is untouched. The chooser's own exploration source is about sales, not buys, and is not part of `explore`.
+
+##### Safety
+
+- Kill switch `audit_trail_off`, default False = on. True, junk or an unreadable settings file = off (nothing is written and no table is created). Registered in all six places: `SHARED_KEYS`, the engine's `WATCHER_SYNCED`, the watcher's `SYNCED` and `SET_KEYS`, the settings page toggle, and the settings defaults (`CFG` and the engine's `switch()` rows).
+- Written by the watcher after the panel pass and outside the odds lock, wrapped in its own try. Every failure is swallowed; it makes no network request and never blocks.
+- Bounded: at most 150 new rows a pass, rows older than 180 days or beyond 20,000 are trimmed hourly.
+- No dollar balance, stake, key or identity is stored; prices are cents per contract.
+
+##### Files
+
+`nfl_combo_planner.py` (recorder block "audit trail", the `fair_book` leg key and the six switch places), `watcher/combo_watcher.py`, `watcher/spa/settings.js`, `tools/audit_trail_report.py`, `tests/suite/t_audit_trail.py`, `tests/suite/t_audit_trail_report.py`.
+
+#### Post-189 hedge follow-ups: unreadable stamp ages out, unknown-fill hedge leaves an evidence row
+
+**Section:** Hedge budget (`docs/claude/in-game-trading.md`, "The reserve" and the hedge spend read) and the per-game chooser's evidence rows (`docs/claude/hedge-and-measurement.md`).
+
+Two small tightenings from the ROADMAP's "Post-189 hedge-budget follow-ups" and "Hedge follow-ups". Nothing new buys, sells or hedges; no limit, cap, switch or gate changes.
+
+1. **A hedge row with an unreadable `at` stamp counts once, then stops.** `_fa_hedge_scan` counted such a row (missing, text, NaN, huge, bool) as today's on every day, so it never aged out. Now it counts on the FIRST panel day the scan sees it and never on a later day. The first-seen day is kept in `SELL_LOG + ".unstamped"` (a small JSON map, row text hash plus its order among identical rows, to the day; written atomically; entries older than 60 days that are no longer in the log are dropped), through `_fa_unstamped_load` and `_fa_unstamped_save`. Interpretation: the roadmap says "counted once and then stop"; the row cannot be dated, so "once" is the first day we see it (rows are appended when written, so the first scan is normally the same day). Fail closed is kept: it still counts today; a missing, unreadable or damaged memory file counts it as first seen today (and the file is rewritten); a memory file that cannot be written still counts it today and the answer is not cached, so it is retried. A line that is not JSON at all still follows the old rule (no room unless provably from an earlier day). A non-hedge row with a bad stamp is still just skipped. The only loosening is that a damaged-stamp row stops counting after its first day, as asked.
+2. **A chooser hedge of unknown fill leaves one evidence row, marked unknown.** `chooser_did_note` ignored `hedge check`, so a hedge whose fill count was unknown left no row in `chooser_shadow`. Now a `hedge check` with `why` = "chooser hedge" (both the no-count and the error-after-send paths) writes one forced row through `_chooser_hedge_unknown_note`: `kind` "hedge_unknown", `would_do` HEDGE, `rules_did` HOLD, `acted` 0, no win chance, no price value. Interpretation: an acted row would be scored as if the hedge filled and could move the HEDGE gate on a guess, so the row is deliberately NOT a "combo" row: every gate and posterior (`chooser_live_gate`, `chooser_grad_posts`, `chooser_grad_refresh`) reads `kind='combo'` only, and the acted/trial-budget counts read `acted=1`, so it feeds none of them. `tools/chooser_report.py` reads every shadow row, so it now filters `hedge_unknown` out before it counts the chooser's HEDGE action and the disagreement counts (an older report would have counted it as a HEDGE the rules did not follow). The hedge's cost still counts toward the cap through its own `hedge check` log row, unchanged. The old auto-hedge's `hedge check` is not touched.
+
+Review fixes (tighten only; each can only make a row count MORE): the first-seen memory value is now `DAY@WALLCLOCK#COUNT`; a row ages out only when the value parses, the day is no later than today and within 60 days back, and the wall clock agrees it was written before today; a missing, empty, "0", future, too-old or malformed value means first seen today. Identical damaged lines share one key (the text hash, no position): if more copies are in the log than were recorded, all of them count today; keys no longer in the log are forgotten at once. Residual: a trim and an identical append inside one scan gap can inherit the older day (the copy count then matches). When the memory file cannot be written the answer is cached for about 60 seconds only. A lowered copy count that could not be saved is remembered in memory (`_FA_UNSAVED`): those keys count as first seen today until a save succeeds, so a stale higher count in the file cannot hide a new identical line. This covers a key whose copies dropped to zero (it left the log), and a scan that ended early (fail closed) before it could record anything (mark `*`: every key counts today until a save succeeds). The set is shared by the watcher's two engine copies (`share_account_cooldown`), but it lives in memory only: a restart clears it (known gap; the answer then relies on the file, as before).
+
+Known gaps (each only ever counts MORE, never less): (1) the residual above needs a manual log edit or restore, or another writer, to lower the copy count and re-add an identical line inside one scan gap (the app's own trimming never lowers hedge lines); restoring only the `.unstamped` backup has the same effect. (2) A wall clock that runs behind stamps the earlier day; that is no worse than a stamped row, which is also placed by the same clock.
+
+Tests: `t_hedge_followups_1217.py`; `t_hedge_hardening.py` and the chooser tests still pass unchanged.
+
+ROADMAP: removes "a hedge row with an unreadable stamp counts as today's every day (never ages out)" and "a hedge whose fill count is unknown still leaves no evidence row"
+
 ### Added in release 2026.12.16.210 (folded from docs/changes)
 
 #### Hand-placed combos are exempt from Full auto's hedge room (follow-up to #1146)
