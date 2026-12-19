@@ -609,7 +609,7 @@ def J():
     ok("J a bid that never goes under the line is never capped", got is None)
     wire_setup()
     got = drive(fn, [LOW, HIGH, HIGH, HIGH, HIGH, HIGH] * 10)
-    ok("J a brief dip every 30 s (5 s of 30) does not reach the cap within 60 s", got is None or got > 60, got)
+    ok("J a brief dip every 30 s (5 s of 30) is never sold in 300 s of looks, and each dip billed exactly 5 s (10 dips = 50 s, under the 60 s cap)", got is None and E.LTT_ST["under"]["w1"]["acc"] == 50.0, (got, E.LTT_ST["under"].get("w1")))
     # unreadable looks neither reset nor bill
     wire_setup()
     got = drive(fn, [LOW, HIGH, None, None, LOW, HIGH] * 6)
@@ -665,7 +665,29 @@ def J():
             return round(a["acc"], 1)
         ok("J mutant: " + label + " is caught", m is not None and probe(E.ltt_under_add) == 5.0 + 10.0 + E.LTT["stop_step_cap_s"] and probe(m) != probe(E.ltt_under_add))
     m = mutated("ltt_manage_held", 'LTT_ST["under"].pop(tid, None)\n        return', 'return')
-    ok("J mutant: the account is kept for a position that is no longer held is caught", m is not None)
+    def closed_left(f):
+        wire_setup()
+        E.LTT_ST["under"]["w1"] = {"acc": 12.0, "last": NOW}
+        E.ltt_set("w1", state="closed")
+        f("w1", NOW + 5)
+        return "w1" in E.LTT_ST["under"]
+    ok("J mutant: the account is kept for a position that is no longer held is caught", m is not None and closed_left(E.ltt_manage_held) is False and closed_left(m) is True)
+    # ltt_prune drops the account of a trade closed by reconcile / check / settle (never seen by ltt_manage_held again); memory only
+    wire_setup()
+    E.LTT_ST["under"].update({"w1": {"acc": 7.0, "last": NOW}, "ghost": {"acc": 3.0, "last": None}})
+    E.ltt_prune(NOW)
+    ok("J prune keeps the account of a held trade and drops one with no trade", "w1" in E.LTT_ST["under"] and "ghost" not in E.LTT_ST["under"], E.LTT_ST["under"])
+    E.ltt_set("w1", state="closed")
+    E.ltt_prune(NOW)
+    ok("J prune drops the account once the trade is closed outside ltt_manage_held", "w1" not in E.LTT_ST["under"] and wtrade()["state"] == "closed", E.LTT_ST["under"])
+    m = mutated("ltt_prune", 'for tid in [k for k in LTT_ST["under"] if (d["trades"].get(k) or {}).get("state") != "held"]:', 'for tid in []:')
+    def prune_left(f):
+        wire_setup()
+        E.LTT_ST["under"]["w1"] = {"acc": 7.0, "last": NOW}
+        E.ltt_set("w1", state="closed")
+        f(NOW)
+        return "w1" in E.LTT_ST["under"]
+    ok("J mutant: prune leaves the closed trade's account is caught", m is not None and prune_left(E.ltt_prune) is False and prune_left(m) is True)
 
 
 for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F_), ("H", H), ("J", J), ("I", I_), ("G", G)):

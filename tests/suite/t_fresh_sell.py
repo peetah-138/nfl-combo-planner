@@ -38,7 +38,7 @@ def item(n=10, cost=5.6):
     return {"t": T, "kind": "spread", "sport": "nfl", "side": "yes", "label": "x", "n": n, "cost": cost, "chance": .9, "state": "live"}
 
 
-def world(M, flags=None, book="ok", fresh=0.95, ask=None, cached=0.95, fails=0, fill=None, pause_after_read=None, hands=None, manual=None, cooldown=0.0, raise_outcome=None, keep=False, real_bar=None):
+def world(M, flags=None, book="ok", fresh=0.95, ask=None, cached=0.95, fails=0, fill=None, pause_after_read=None, hands=None, manual=None, cooldown=0.0, raise_outcome=None, keep=False, real_bar=None, more_cap=None):
     """One automatic pass over one held single (smart sell fires at the saved 0.95 bid: floor 8.4 for 10 contracts). Returns what happened."""
     f = dict(flags or {})
     M.kill_allows = lambda k: f.get(k) is not True
@@ -92,6 +92,11 @@ def world(M, flags=None, book="ok", fresh=0.95, ask=None, cached=0.95, fails=0, 
         M.knob_sale_expect = lambda rec: (rec["offer"], 10.0)
     M.more_settings = lambda: {"a": False, "b": False}
     M.more_eval = lambda x, m: {"a": {"would": False}, "b": {"would": False}, "q": 0.4, "age": 0, "bid": None, "ask": None}
+    if more_cap is not None:                              # smart sell more path (A): the usual rules say no at the saved bid, A says yes; the cap blocks any offer over more_cap dollars
+        M.more_settings = lambda: {"a": True, "b": False}
+        M.more_eval = lambda x, m: {"a": {"would": True, "why": "smart", "floor": 8.4}, "b": {"would": False}, "q": 0.4, "age": 0, "bid": cached, "ask": round(cached + 0.01, 2)}
+        M.can_trade = lambda: True
+        M.more_cap_blocks = lambda offer: float(offer) > more_cap + 1e-9
     M.more_shadow = lambda *a, **k: None
     M.sell_declined_note = lambda *a, **k: None
     M.rts_yield = lambda t: None
@@ -151,6 +156,14 @@ def scenarios(M):
     r["bar_fresh_blocks"] = sbk["reads"] == 1 and not sbk["orders"] and any("bar" in str(l.get("why", "")).lower() or "m=" in str(l.get("why", "")) for l in sbk["logs"] if l.get("result") == "skipped")
     sbp = world(M, fresh=0.94, real_bar=0.93)
     r["bar_fresh_passes"] = sbp["price"] == 94 and len(sbp["orders"]) == 1
+    # B3: smart sell more: the cap counts the offer the order is really sent at (the logged one), so a dearer fresh price is re-checked; the logged net follows the fresh price
+    mc = world(M, cached=0.80, fresh=0.90, more_cap=9.5)
+    r["more_net_fresh"] = len(mc["sold"]) == 1 and mc["sold"][0].get("more") == "A" and abs(mc["sold"][0]["net"] - round(10 * (0.90 - M.single_fee(0.90, 10)), 2)) < 1e-9
+    mb = world(M, cached=0.80, fresh=0.97, more_cap=9.5)  # saved offer 8.0 passes the cap, fresh 9.7 does not
+    r["more_cap_fresh"] = not mb["orders"] and any("daily cap" in str(l.get("why", "")) for l in mb["logs"] if l.get("result") == "skipped")
+    # B4: a skip row logs the fresh price it saw
+    sp = world(M, fresh=0.80)
+    r["skip_logs_fresh"] = any(l.get("result") == "skipped" and abs(l.get("offer", 0) - 8.0) < 1e-9 for l in sp["logs"])
     # B2: three refusals (fresh 93, 92, 91 books) must leave the wait whole: the bookkeeping bid is the saved one, so no fresh-vs-saved gap ends it early
     M.SELL_FAILS.clear()
     for fr in (0.93, 0.92, 0.91):
@@ -192,7 +205,7 @@ E = load(SRC, "E")
 R = {}
 section("B", lambda: R.update(scenarios(E)))
 for k in ("fresh_price", "body", "offer_logged", "fresh_higher", "below_floor", "near_floor_ok", "unreadable", "empty_book", "wide_book", "switch_off", "cooldown",
-          "step_down", "step_cap", "step_floor", "refused_counts", "check_once", "pause_after_read", "hands_off_after_read", "manual_after_read", "no_sale_no_read", "bar_fresh_blocks", "bar_fresh_passes", "backoff_whole"):
+          "step_down", "step_cap", "step_floor", "refused_counts", "check_once", "pause_after_read", "hands_off_after_read", "manual_after_read", "no_sale_no_read", "bar_fresh_blocks", "bar_fresh_passes", "backoff_whole", "more_net_fresh", "more_cap_fresh", "skip_logs_fresh"):
     ok("B/C " + k, R.get(k) is True, R.get(k))
 
 
@@ -206,6 +219,9 @@ def sec_d():
     ok("D2 not spring: no cost line, only the floor", M.fresh_single_sale(x, "yes", 0.60, 0.61, 0.0, 0, spring=False)[:2] == (0.50, 0.51))
     M.book_depth = lambda tk, max_age=60: {"bid": 0.60, "ask": 0.61, "bid_size": 9, "ask_size": 9}
     ok("D3 spring with the net over cost sells", M.fresh_single_sale(x, "yes", 0.60, 0.61, 0.0, 0, spring=True)[2] is None)
+    M.book_depth = lambda tk, max_age=60: {"bid": 0.60, "ask": 0.61, "bid_size": 9, "ask_size": 9}
+    ok("D5 spring cost line uses the per-order rounded fee: 1 contract at 60c nets 0.5832 plain but 0.58 rounded, so cost 0.583 is a skip", M.fresh_single_sale({"t": T, "n": 1, "cost": 0.583}, "yes", 0.60, 0.61, 0.0, 0, spring=True)[2] is not None)
+    ok("D6 ...a lower cost (0.575) still sells, and the floor check stays on the plain fee", M.fresh_single_sale({"t": T, "n": 1, "cost": 0.575}, "yes", 0.60, 0.61, 0.5832, 0, spring=True)[2] is None)
     M.book_depth = lambda tk, max_age=60: {"bid": 0.35, "ask": 0.40, "bid_size": 9, "ask_size": 9}
     ok("D4 NO side prices from 1 - the YES ask", M.fresh_single_sale(dict(x, cost=1.0), "no", 0.50, 0.55, 0.0, 0)[:2] == (0.60, 0.65))
 
@@ -230,7 +246,11 @@ MUTANTS = [
     ("limit still the saved price", 'rec.update(offer=round(x["n"] * bid, 2), ask=ask)', 'rec.update(ask=ask)', ("offer_logged",)),
     ("bar not re-checked", '_sb_block, _sb_why = salebar_blocks(rec)  # the learned sale bar again', '_sb_block, _sb_why = False, ""  # the learned sale bar again', ("bar_fresh_blocks",)),
     ("backoff uses the fresh bid", 'sell_backoff_note(x["t"], side, whole, rec, err, bid=_saved_bid)', 'sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)', ("backoff_whole",)),
-    ("spring cost line dropped", '(spring and net < float(x.get("cost") or 0) - 1e-9)', 'False', ("D1",)),
+    ("spring cost line dropped", '(spring and net_order < float(x.get("cost") or 0) - 1e-9)', 'False', ("D1",)),
+    ("spring cost line back to the plain fee", '(spring and net_order < float(x.get("cost") or 0) - 1e-9)', '(spring and net < float(x.get("cost") or 0) - 1e-9)', ("D5",)),
+    ("more cap not re-checked on the fresh offer", 'if more_cap_blocks(rec["offer"]):     # the cap counts', 'if False:     # the cap counts', ("more_cap_fresh",)),
+    ("more net left at the saved price", 'rec["net"] = round(x["n"] * (bid - single_fee(bid, x["n"])), 2)   # the logged net follows', 'pass   # the logged net follows', ("more_net_fresh",)),
+    ("skip row logs the saved price", 'log_decision(dict(rec, offer=round(x["n"] * bid, 2), ask=ask, result="skipped", why=f"fresh price check: {_skip}"))', 'log_decision(dict(rec, result="skipped", why=f"fresh price check: {_skip}"))', ("skip_logs_fresh",)),
 ]
 for name, old, new, keys in MUTANTS:
     if SRC.count(old) != 1:
@@ -243,6 +263,11 @@ for name, old, new, keys in MUTANTS:
         if "A7" in keys:
             Mm.kill_allows = lambda k: None
             caught = ["A7"] if Mm.fresh_sell_on() is True else []
+        if "D5" in keys:
+            Mm.kill_allows = lambda k: True
+            Mm.acct_cooldown_left = lambda now=None: 0.0
+            Mm.book_depth = lambda tk, max_age=60: {"bid": 0.60, "ask": 0.61, "bid_size": 9, "ask_size": 9}
+            caught = ["D5"] if Mm.fresh_single_sale({"t": T, "n": 1, "cost": 0.583}, "yes", 0.60, 0.61, 0.0, 0, spring=True)[2] is None else []
         if "D1" in keys:
             Mm.kill_allows = lambda k: True
             Mm.acct_cooldown_left = lambda now=None: 0.0
