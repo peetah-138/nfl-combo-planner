@@ -29834,7 +29834,7 @@ def _fa_unstamped_path():
 
 
 def _fa_unstamped_load():
-    """{row key: the panel day it was FIRST counted} for hedge rows whose "at" stamp cannot be read. A missing, unreadable or damaged file
+    """{row key: "DAY@WALLCLOCK#COUNT" (panel day first counted, real time written, identical lines then)} for hedge rows whose "at" stamp cannot be read. A missing, unreadable or damaged file
     is an empty map (every such row is then counted as first seen today: the conservative side, and the file heals on the next write)."""
     try:
         with open(_fa_unstamped_path(), encoding="utf-8") as f:
@@ -29844,11 +29844,50 @@ def _fa_unstamped_load():
         return {}
 
 
-def _fa_unstamped_save(mem, keep, day):
-    """Write the map atomically, dropping entries not in `keep` that are older than the retention. True when written. Never raises."""
+_FA_UNSTAMPED_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})@([0-9]+(?:\.[0-9]+)?)#([0-9]+)$")
+_FA_SOFT_CACHE_S = 60.0                                # how long an answer is kept when the memory file cannot be written
+_FA_UNSAVED = set()                                    # keys whose recorded (lowered, or gone-from-the-log) count could not be saved: the file still holds the older, higher count, so they count as first seen today until a save succeeds. "*" = a scan ended early (fail closed) without recording anything: every key counts today until a save succeeds. Shared by the watcher's engine copies; lost on restart
+_FA_SCAN_SOFT = [False]                                # set by _fa_hedge_scan: the answer is sound but the memory file could not be written
+
+
+def _fa_unstamped_key(line):
+    """Memory key of an unstamped hedge row: a hash of the row's text ONLY. Identical damaged lines share one key (their count is kept in the
+    value), so a line's key never depends on its position in the log: a trim that shifts positions cannot hand an old line's day to another."""
+    return hashlib.sha1(line.strip().encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _fa_unstamped_val(day, n, now=None):
+    """The memory value: panel day first seen, the real wall-clock time it was written, and how many identical lines were in the log then."""
+    return "%s@%.0f#%d" % (day, time.time() if now is None else now, int(n))
+
+
+def _fa_unstamped_parse(v, day, now=None):
+    """(first-seen day, count) when the stored value is trustworthy for AGEING a row out, else None (the caller then treats the row as first seen today,
+    the conservative side). Trusted only when: a string of the form DAY@EPOCH#COUNT; DAY a real date no later than `day` and no more than
+    `_FA_UNSTAMPED_KEEP_DAYS` back; EPOCH a finite wall-clock time not in the future whose panel day is also earlier than `day` or equal to the stored day
+    (a stored day that the real clock does not back up is not believed); COUNT at least 1. Anything else ("", "0", a number, a wrong date) is None."""
     try:
-        cut = _panel_day(time.time() - _FA_UNSTAMPED_KEEP_DAYS * 86400)
-        out = {k: v for k, v in mem.items() if k in keep or v >= cut}
+        m = _FA_UNSTAMPED_RE.match(v) if isinstance(v, str) else None
+        if not m:
+            return None
+        d, ep, n = m.group(1), float(m.group(2)), int(m.group(3))
+        dd, today = dt.date.fromisoformat(d), dt.date.fromisoformat(day)
+        if n < 1 or not math.isfinite(ep) or ep > (time.time() if now is None else now) + 3600:
+            return None
+        if dd > today or dd < today - dt.timedelta(days=_FA_UNSTAMPED_KEEP_DAYS):
+            return None
+        if dd < today and _panel_day(ep) >= day:           # the wall clock says it was written today: the stored earlier day is not believed
+            return None
+        return d, n
+    except Exception:
+        return None
+
+
+def _fa_unstamped_save(mem, keep, day):
+    """Write the map atomically, keeping only entries still in `keep` (the keys of the rows now in the log): a key whose lines have left the log is
+    forgotten at once, so an identical line written later cannot inherit its day. True when written. Never raises."""
+    try:
+        out = {k: v for k, v in mem.items() if k in keep}
         tmp = _fa_unstamped_path() + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(out, f)
@@ -29859,6 +29898,18 @@ def _fa_unstamped_save(mem, keep, day):
 
 
 def _fa_hedge_scan(day, fallback, cap_now=None):
+    """`_fa_hedge_scan_body`, plus: a scan that ended early (fail closed or an error) never recorded the lowered copy counts, so the stale higher counts
+    in the memory file could later hide a new identical line. Mark that ("*") whenever a memory file exists; the next scan that saves clears it."""
+    r = _fa_hedge_scan_body(day, fallback, cap_now)
+    try:
+        if r[1] and os.path.exists(_fa_unstamped_path()):
+            _FA_UNSAVED.add("*")
+    except Exception:
+        _FA_UNSAVED.add("*")
+    return r
+
+
+def _fa_hedge_scan_body(day, fallback, cap_now=None):
     """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
     their whole cost counts): the per-game chooser's hedge and the old auto-hedge. `cap_now` is the hedge cap the caller already read (a no-cost row counts at it;
     none given: read it here). A hedge row whose "at" is missing or not a number cannot be placed on a day, so it counts on the FIRST day it is seen
@@ -29874,8 +29925,26 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
             cap_now = hedge_cap_now()
         by, anon, pending = {}, 0.0, False
         by_real, anon_real = {}, 0.0                     # the same sums over rows that RECORDED a cost (no stand-in at the hedge cap)
-        mem, occ, keys, changed = None, {}, set(), False   # the first-seen memory of unstamped hedge rows (loaded only when one turns up)
+        mem, occ, keys, changed, unst, lowered = None, {}, set(), False, [], set()   # the first-seen memory of unstamped hedge rows (loaded only when one turns up)
         _FA_SCAN_STANDIN[0] = 0.0
+        _FA_SCAN_SOFT[0] = False
+
+        def _add(r):                                     # count one hedge row; True when its cost is unusable (fail closed)
+            nonlocal anon, anon_real
+            cost = _chn(r.get("hedge_cost"))
+            priced = cost is not None
+            cost = cap_now if cost is None else cost
+            if not (isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0):
+                return True
+            if r.get("ticker"):
+                by[r["ticker"]] = max(by.get(r["ticker"], 0.0), float(cost))
+                if priced:
+                    by_real[r["ticker"]] = max(by_real.get(r["ticker"], 0.0), float(cost))
+            else:
+                anon += float(cost)
+                if priced:
+                    anon_real += float(cost)
+            return False
         with open(SELL_LOG, encoding="utf-8", errors="replace") as f:     # a stray bad byte becomes a bad line below, never a frozen cap
             for line in f:
                 if not line.strip():
@@ -29904,39 +29973,49 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
                 if rday is not None and rday != day:
                     continue
                 if rday is None:                         # (post-189 follow-up) an unreadable stamp is counted on the FIRST day it is seen, then ages out
-                    if mem is None:
-                        mem = _fa_unstamped_load()
-                    k = hashlib.sha1(line.strip().encode("utf-8", "replace")).hexdigest()[:16]
+                    k = _fa_unstamped_key(line)
                     occ[k] = occ.get(k, 0) + 1
-                    k = "%s#%d" % (k, occ[k])            # identical damaged lines are told apart by their order
-                    keys.add(k)
-                    first = mem.get(k)
-                    if not isinstance(first, str):
-                        first = mem[k] = day
-                        changed = True
-                    if first < day:
-                        continue                         # first counted on an earlier day: aged out, never counted again
-                cost = _chn(r.get("hedge_cost"))
-                priced = cost is not None
-                cost = cap_now if cost is None else cost
-                if not (isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0):
+                    unst.append((k, r))                  # decided after the whole log is read (needs how many identical lines there are)
+                    continue
+                if _add(r):
                     return float(fallback), True, True
-                if r.get("ticker"):
-                    by[r["ticker"]] = max(by.get(r["ticker"], 0.0), float(cost))
-                    if priced:
-                        by_real[r["ticker"]] = max(by_real.get(r["ticker"], 0.0), float(cost))
-                else:
-                    anon += float(cost)
-                    if priced:
-                        anon_real += float(cost)
         if pending:                                      # a bad line at the end could be today's: no room
             return float(fallback), True, True
+        if unst:
+            mem = _fa_unstamped_load()
+            now_ = time.time()
+            for k, n in occ.items():
+                keys.add(k)
+                v = _fa_unstamped_parse(mem.get(k), day, now_)
+                if v is None or n > v[1] or k in _FA_UNSAVED or "*" in _FA_UNSAVED:  # untrusted, MORE identical lines than before (a new one), or a lowered count that never reached the file (the stale count could hide a new copy): every copy counts today
+                    mem[k] = _fa_unstamped_val(day, n, now_)
+                    changed = True
+                    occ[k] = -n
+                    continue
+                if v[0] == day:
+                    occ[k] = -n                                # first seen today: counts today
+                if n < v[1]:                                   # fewer lines than before (a trim): keep its day, record the lower count
+                    mem[k] = mem[k].rsplit("#", 1)[0] + "#%d" % n
+                    lowered.add(k)
+                    changed = True
+            for k, r in unst:
+                if occ[k] < 0 and _add(r):
+                    return float(fallback), True, True
+        elif os.path.exists(_fa_unstamped_path()):         # no unstamped row left in the log: forget every remembered key at once (a later identical line starts fresh)
+            mem = _fa_unstamped_load()
+            if mem or _FA_UNSAVED:
+                changed = True
         total = round(sum(by.values()) + anon, 2)
         saved = True
-        if mem is not None and (changed or any(k not in keys and v < _panel_day(time.time() - _FA_UNSTAMPED_KEEP_DAYS * 86400) for k, v in mem.items())):
+        if mem is not None and (changed or any(k not in keys for k in mem)):
             saved = _fa_unstamped_save(mem, keys, day)
+            _FA_SCAN_SOFT[0] = not saved
+            if saved:
+                _FA_UNSAVED.clear()                        # the file now holds every recorded count
+            else:
+                _FA_UNSAVED.update(lowered | {k for k in mem if k not in keys})   # lowered or gone from the log: keep treating these as first seen today until a save succeeds
         _FA_SCAN_STANDIN[0] = round(max(0.0, total - (sum(by_real.values()) + anon_real)), 2)   # DISPLAY ONLY: what unpriced rows add at the hedge cap
-        return total, False, saved                       # (a failed memory write is counted as today's but never cached, so it is retried)
+        return total, False, saved                       # (a failed memory write is counted as today's and cached ~60 s only, so it is retried)
     except Exception:
         return float(fallback), True, False
 
@@ -29963,13 +30042,16 @@ def _fa_hedge_spend_read3(day, fallback):
                 return 0.0, False, 0.0
             key = (day, st.st_mtime_ns, st.st_size, cap_now, round(float(fallback), 2))
             c = _FA_HEDGE_SPEND
-            if c["key"] == key:
+            if c["key"] == key and time.time() < c.get("until", float("inf")):
                 return c["val"], bool(c.get("bad")), c.get("standin", 0.0)
             _FA_SCAN_STANDIN[0] = 0.0
             val, bad, cacheable = _fa_hedge_scan(day, fallback, cap_now)
             standin = 0.0 if bad else _FA_SCAN_STANDIN[0]
             if cacheable:
                 c["key"], c["val"], c["bad"], c["standin"] = key, val, bad, standin
+                c.pop("until", None)
+            elif _FA_SCAN_SOFT[0] and not bad:               # sound answer, memory file unwritable: remember it for a short while only (then retry the write)
+                c["key"], c["val"], c["bad"], c["standin"], c["until"] = key, val, bad, standin, time.time() + _FA_SOFT_CACHE_S
             return val, bad, standin
     except Exception:
         return float(fallback), True, 0.0
