@@ -55,6 +55,7 @@ CFG = {
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "audit_trail_off": False,  # KILL SWITCH for the per-bet audit trail (record-only): default False = a row per bought bet (why, prices, checks passed, exit) is kept for the report; True, junk or an unreadable settings file = nothing is written. Nothing reads it to decide anything
+    "fresh_sell_off": False,  # KILL SWITCH for the fresh-book automatic single sale (MONEY, price only): default False = on: before each automatic sale of a single bet, Smart Sell reads Kalshi's order book once and prices the fill-now order from that fresh bid (a refused try steps down 1 cent per refusal, up to 2 cents before the 3-failure wait starts, never under the sale's own profit line), instead of the saved price that can be minutes old; if the book cannot be read it uses the saved price as before. True, junk or an unreadable settings file = exactly the old behaviour. Never sells more, never ignores Pause, hands-off or a manual sale.
     "combo_edge_off": False,  # KILL SWITCH for the combo edge (MONEY, skip-only): default False = Full auto leaves a pregame combo out when its price is a longshot under an adaptive floor or when it shows negative expected return after fees (modeled chance marked down by the settled hit rate) under an adaptive allowance, apart from a small share that still goes through so the evidence keeps arriving, and spaces combo buys a few per pass. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
     "pool_analysis_off": False,   # KILL SWITCH for the nightly pool analysis job (default False = ON; True, junk or an unreadable settings file = OFF = no run, the pack on disk just ages out). It only runs on the ONE install flagged `pool_analysis_host`; the result is read back only through the cell skip, which can only add skips.
@@ -350,7 +351,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
 
 
 def next_league():
@@ -10421,6 +10422,54 @@ def more_shadow(x, ev, sw, now=None):
         console_note(f"smart sell more shadow: {type(err).__name__}: {err}")
 
 
+FRESH_SELL = {"step_c": 1, "max_c": 4}      # a refused automatic single sale steps its limit down 1c per earlier refusal, never more than 4c (the live entry ladder's bound)
+FRESH_SELL_STATS = {"fresh": 0, "fallback": 0, "skipped": 0}     # counts only (this process): a fresh price was used / the book could not be read / the fresh book said no
+
+
+def fresh_sell_on():
+    """True when automatic single sales may price from a fresh book. Kill switch `fresh_sell_off`: True, junk or an unreadable settings file = off."""
+    try:
+        return kill_allows("fresh_sell_off") is True
+    except Exception:
+        return False
+
+
+def fresh_single_sale(x, side, bid, ask, floor, fails, spring=False):
+    """The automatic single sale's price from ONE fresh read of Kalshi's order book (the same `book_depth(max_age=0)` the live entry ladder reads), instead of the
+    saved price (`SINGLES_SELL_AGE` old at most) the decision was made on. Returns (bid, ask, skip): the price to send and the ask it has, or skip = a plain reason
+    to send nothing this pass. Off, in an account cooldown (a 429 on this key: no extra read) or when the book cannot be read: (bid, ask, None) = the saved price,
+    exactly as before. A readable book with no bid, a spread wider than LIVE_SPREAD or a limit whose value after fees is under the sale's own `floor` (the least
+    the sale may bring, from single_sell_reason) or, for a spring sale, under what was paid = skip (never a sale under the line the decision used). `fails` earlier
+    refusals of this same sale step the limit down `FRESH_SELL['step_c']` each, at most `FRESH_SELL['max_c']`. Never raises."""
+    try:
+        if not fresh_sell_on() or acct_cooldown_left() > 0:
+            return bid, ask, None
+        book = book_depth(x["t"], max_age=0)
+        if not book:
+            FRESH_SELL_STATS["fallback"] += 1
+            return bid, ask, None
+        fb, fa, _ = _sell_side_book(book, side)
+        FRESH_SELL_STATS["fresh"] += 1
+        if not fb or fb <= 0:
+            FRESH_SELL_STATS["skipped"] += 1
+            return bid, ask, "no bid in the fresh book"
+        if fa and round(fa - fb, 4) > LIVE_SPREAD:
+            FRESH_SELL_STATS["skipped"] += 1
+            return bid, ask, "the fresh book is too wide"
+        step = min(FRESH_SELL["max_c"], FRESH_SELL["step_c"] * max(0, int(fails)))
+        price = max(0, int(math.floor(fb * 100 + 1e-6)) - step) / 100.0
+        if price <= 0:
+            FRESH_SELL_STATS["skipped"] += 1
+            return bid, ask, "no price left to sell at"
+        net = x["n"] * (price - single_fee(price))
+        if net < float(floor or 0) - 1e-9 or (spring and net < float(x.get("cost") or 0) - 1e-9):
+            FRESH_SELL_STATS["skipped"] += 1
+            return bid, ask, "the fresh price is under the sale's profit line"
+        return price, fa, None
+    except Exception:
+        return bid, ask, None
+
+
 def smart_sell_singles():
     """Auto cash-out for single bets, spreads and totals (yours or the app's): sells into Kalshi's order book when
     smart sell, take profit or lock-in says so. Skips ones set to "I'll sell it", ones with a sell order already
@@ -10522,6 +10571,22 @@ def smart_sell_singles():
         if auto_cap_reached():
             log_decision(dict(rec, result="skipped", why="daily cap reached"))
             continue
+        _saved_bid = bid
+        if fresh_sell_on():                           # (fresh sell) one fresh book read per attempt, priced from it; unreadable = the saved price, as before
+            _fs = SELL_FAILS.get(x["t"])
+            _fails = _fs["n"] if _fs and _fs.get("key") == (side, whole) else 0
+            _saved_bid = bid                          # the backoff bookkeeping keeps ONE price source (the saved bid): a fresh/stepped price there would look like a 2c move and end the wait early
+            bid, ask, _skip = fresh_single_sale(x, side, bid, ask, floor, _fails, spring=bool(rec.get("spring")))
+            if _skip:
+                log_decision(dict(rec, result="skipped", why=f"fresh price check: {_skip}"))
+                continue                              # the real book is under the sale's line right now: nothing sent, looked at again next pass
+            if trading_paused() or hands_off(x["t"]) or manual_selling(x["t"]):
+                continue                              # re-read after the book read: Pause, hands-off and a manual sale still win
+            rec.update(offer=round(x["n"] * bid, 2), ask=ask)
+            _sb_block, _sb_why = salebar_blocks(rec)  # the learned sale bar again, on the offer the order is really sent at (it can only be lower than the saved one)
+            if _sb_block:
+                log_decision(dict(rec, result="skipped", why=_sb_why))
+                continue
         sold, err = sell_single_now(x["t"], side, x["n"], bid)
         result = "sold" if sold else "check" if (err or "").startswith("check:") else "failed"
         _part = {}
@@ -10529,7 +10594,7 @@ def smart_sell_singles():
             _part = {"frac": round(max(0.0, min(1.0, sold / x["n"])), 4), "offer": round(sold * bid, 2)}   # the house layout: offer = the part sold, pays and cost = the FULL position, frac = the share sold (readers multiply by frac)
         log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140], **_part))
         if result == "failed":
-            sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)
+            sell_backoff_note(x["t"], side, whole, rec, err, bid=_saved_bid)
         else:
             SELL_FAILS.pop(x["t"], None)
         if sold:
@@ -14254,7 +14319,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18772,6 +18837,7 @@ def settings_page(all_games, days, counts):
                         + switch("friend_auto_off", "Turn OFF the friend setup's Full auto start (otherwise the first-run wizard on a new friend install may turn Full auto on after the risk tick, inside the friend's own small limits)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("fresh_sell_off", "Turn OFF the fresh price check before an automatic sale of a single bet (otherwise Smart Sell reads Kalshi's order book once right before each such sale and prices the order from that fresh price, stepping down 1 cent per refused try (up to 2 cents) and never under the sale's own profit line; if the book cannot be read it uses the saved price. Turned off, the saved price is used as before. It never sells more and Pause, hands-off and manual sales still stop it)")
                         + switch("combo_edge_off", "Turn OFF the combo edge brakes (otherwise Full auto skips a cheap longshot combo and a combo that is expected to lose money after fees, apart from a small share that still goes through so it can learn, and spaces its combo buys a few at a time)")
                         + switch("audit_trail_off", "Turn OFF the per-bet audit trail (otherwise each bought bet is written down once with why it was bought, the prices and checks at the time and how it ended, for a read-only report; it never decides, buys, sells or sizes anything)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
