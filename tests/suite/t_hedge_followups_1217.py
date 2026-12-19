@@ -94,3 +94,74 @@ ok("b: the record-only switch off writes nothing", len(E.store_rows("select * fr
 E.CFG.update(chooser_shadow=True)
 E._market_results = lambda tickers: {t: "yes" for t in tickers}   # no network
 ok("b: scoring a settled unknown row neither raises nor scores it as a gate row", E.chooser_resolve(NOW + 10 * 86400) >= 0 and not E.store_rows("select 1 from chooser_shadow where kind='combo' and scored=1"))
+
+# ---- review fixes: tighten only
+import re as _re
+def memval(line, v):
+    open(MEM, "w").write(json.dumps({E._fa_unstamped_key(line): v}))
+def old(n):
+    return E._panel_day(NOW - n * 86400)
+ok("r1: a stored day with a wall clock from today is not believed as an earlier day", True)
+fresh([BAD]); memval(BAD, "%s@%.0f#1" % (old(3), NOW))
+ok("r1: stored earlier day but wall clock says today: counts", scan(DAY)[0] == 7.0)
+fresh([BAD]); memval(BAD, "%s@%.0f#1" % (old(3), NOW - 3 * 86400))
+ok("r1: stored earlier day backed by the wall clock: ages out", scan(DAY)[0] == 0.0)
+fresh([BAD]); memval(BAD, "%s@%.0f#1" % (old(3), NOW + 10 * 86400))
+ok("r1: wall clock in the future: counts", scan(DAY)[0] == 7.0)
+for nm, v in (("empty", ""), ("zero", "0"), ("number", 0), ("future day", "%s@%.0f#1" % (TOMORROW, NOW)), ("older than 60 days", "%s@%.0f#1" % (old(90), NOW - 90 * 86400)),
+              ("bad date", "2026-13-45@1#1"), ("plain day", old(3)), ("no wall clock", old(3) + "#1")):
+    fresh([BAD]); memval(BAD, v)
+    ok("r3: damaged memory value (%s) counts as first seen today" % nm, scan(DAY)[0] == 7.0 and _re.match(r"^\d{4}-\d\d-\d\d@\d+#1$", json.load(open(MEM))[E._fa_unstamped_key(BAD)]) is not None)
+fresh([BAD]); scan(DAY)
+ok("r3: ...and a healed value then ages out the next day", scan(TOMORROW)[0] == 0.0)
+# identical lines
+anon2 = '{"at": null, "result": "hedged", "hedge_cost": 3.0}\n'
+fresh([anon2]); scan(DAY)
+v = json.load(open(MEM))
+json.dump({k: "%s@%.0f#1" % (old(2), NOW - 2 * 86400) for k in v}, open(MEM, "w"))
+ok("r2: one old line ages out", scan(DAY)[0] == 0.0)
+open(E.SELL_LOG, "a").write(anon2)
+ok("r2: a newly written identical line does not inherit the older day (all copies count today)", scan(DAY)[0] == 6.0)
+ok("r2: ...and both age out the next day", scan(TOMORROW)[0] == 0.0)
+fresh([anon2, anon2]); scan(DAY)
+open(E.SELL_LOG, "w").write(GOOD)                     # the lines leave the log
+scan(DAY)
+ok("r2: keys of lines that left the log are forgotten at once", json.load(open(MEM)) == {})
+fresh([anon2]); scan(DAY)
+ok("r2: an identical line appearing later starts fresh (counts today)", scan(DAY)[0] == 3.0)
+# soft cache
+fresh([BAD])
+E._fa_unstamped_save = lambda *a, **k: False
+E._FA_HEDGE_SPEND.update(key=None); E._FA_HEDGE_SPEND.pop("until", None)
+calls = []
+real_scan = E._fa_hedge_scan
+E._fa_hedge_scan = lambda *a, **k: (calls.append(1), real_scan(*a, **k))[1]
+r1 = E._fa_hedge_spend_read3(DAY, 100.0); r2 = E._fa_hedge_spend_read3(DAY, 100.0)
+ok("r5: unwritable memory: the answer is counted today and cached briefly (one scan for two reads)", r1[0] == 7.0 and r2[0] == 7.0 and len(calls) == 1)
+E._FA_HEDGE_SPEND["until"] = time.time() - 1
+E._fa_hedge_spend_read3(DAY, 100.0)
+ok("r5: ...and rescanned after the short cache expires", len(calls) == 2)
+E._fa_hedge_scan = real_scan; E._fa_unstamped_save = real_save
+
+# ---- a hedge_unknown row changes no gate, posterior or refresh
+def snap():
+    E.CH_LIVE.update(at=NOW, by={"nba": {"verdict": "QUALIFIES"}}, act={"HEDGE": {"nba": {"verdict": "FAILS"}}})
+    return (E.chooser_live_gate("nba", NOW), E.chooser_live_gate("nba", NOW, "HEDGE"), E.chooser_live_gate("nba", NOW, "CUT"),
+            json.dumps(E.chooser_grad_posts(NOW), sort_keys=True, default=str))
+E.store_x("delete from chooser_shadow where kind='hedge_unknown'")
+E.CFG.update(chooser_shadow=True)
+def grad():
+    E.chooser_grad_refresh(NOW + 1, force=True)
+    return json.dumps({k: E.CH_GRAD.get(k) for k in ("fr", "frp", "spent", "acts")}, sort_keys=True, default=str)
+before = snap(); g0 = grad()
+E.chooser_did_note({"result": "hedge check", "ticker": T, "why": "chooser hedge", "hedge_cost": 8.0, "live": True, "chooser": {"league": "nba"}})
+E.chooser_flush(NOW)
+ok("r4: the unknown row is present", len(E.store_rows("select 1 from chooser_shadow where kind='hedge_unknown'")) >= 1)
+ok("r4: chooser_live_gate and chooser_grad_posts unchanged with it present", snap() == before)
+ok("r4: chooser_grad_refresh unchanged with it present", grad() == g0)
+# report
+import importlib.util as _iu
+_rs = _iu.spec_from_file_location("R", os.path.join(os.environ["REPO"], "tools", "chooser_report.py")); R = _iu.module_from_spec(_rs); _rs.loader.exec_module(R)
+rows_ = [{"kind": "combo", "would_do": "HOLD", "rules_did": "HOLD", "scored": 0}, {"kind": "hedge_unknown", "would_do": "HEDGE", "rules_did": "HOLD", "scored": 0}]
+txt = R.render(rows_, [], [])
+ok("r4: the report leaves the unknown row out of the HEDGE and disagree counts", "rows=1 " in txt and "hedge=0" in txt and "disagree=0" in txt)
