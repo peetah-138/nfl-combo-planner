@@ -2,6 +2,70 @@
 
 _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in release" sections folded from docs/changes, newest folds at the top of this file. Includes the shared pool (pool-sharing) client and analysis, recorders and kill switches. Index: `CLAUDE.md`._
 
+### Added in release 2026.12.19.212 (folded from docs/changes)
+
+In plain English: small review fixes to the per-bet audit trail (it now records the brake that was really applied, matches each sale to the right bet, and pauses when the history size guard is on) (#1376). The live entry trade's stop now also sells once the price has spent 60 seconds in total under the stop line, even if it keeps bouncing back over it (#1378). The hourly health digest keeps up to three short error labels per hour so overnight errors can be diagnosed (#1379, issue #1377). An automatic single-market sale now re-reads the live order book once and prices from it, stepping down a little after a refused try, instead of using an old saved price (#1380). Two new kill switches, `ltt_maxhold_off` and `fresh_sell_off`. Each is false by default, which means the new behaviour is ON; set one to true to turn that behaviour off and go back to the old rules. No new automatic money movement beyond the existing gates; #1378 and #1380 each passed Opus money review.
+
+#### Post-release-211 review nits (live entry brake record, audit trail)
+
+**Section:** In-game trading S2 (`docs/claude/in-game-trading.md`) and the audit trail. Small follow-ups to #1369 and #1372; the stop logic, retry timing and combo edge are untouched.
+
+1. `_audit_ltt` records the brake actually applied: `k=<ltt_brake_k, 2 decimals> n=<closed trades>` (a read-only call of the same pure function the sizing uses, pooled per strategy). It recorded the old halving (closed trades // 30) before. With `ltt_spring_off` set it still records the old halving, because that is what is then applied. Record only.
+2. `audit_trail_pass` no longer keys sales by ticker alone. Only a real bet (`real`, `real#...`) gets a sale (paper and lab bets never sold on Kalshi), and only a sale made on the bet's own panel day or later, and before the next later day the same ticker was bought for real (`_audit_pick_sale`, pure).
+3. `audit_trail_pass` returns 0 and writes nothing while the history size guard has paused the measure-only recorders (`dbg_record_ok()`, the #1307/#1321 pattern).
+4. Release-notes 211 intro: the kill-switch sentence now says plainly that each switch is false by default (new behaviour on) and true turns the new behaviour off.
+
+Tests: `tests/suite/t_audit_trail.py` section G and mutants (brake record, paper sale, sale day window, later re-buy window, size guard)..
+
+The old-tally brake seed (`_ltt_seed`) is deliberately NOT changed: a first draft that spread wins through the seed loosened the brake on clearly losing old tallies, so it was dropped.
+
+#### Live entry trade: total-time cap under the stop line (`ltt_maxhold_off`)
+
+**Section:** In-game trading S2 (`docs/claude/in-game-trading.md`), the live entry trade stop from #1369. MONEY path.
+
+The stop sold after the bid had stood under the stop line for `stop_wait_s` (20 s). Every bounce back over the line cleared the stop memory (including `first`), so a bid that flapped across the line restarted the 20 s clock each time and could sit under it for far longer in total.
+
+Now each held position keeps a running total of the time its readable bid has spent under the stop line (`LTT_ST["under"]`, `ltt_under_add`, sample and hold: a look that finds the bid under bills the time to the next readable look, one gap capped at `stop_step_cap_s` = 30 s). The total survives bounces. When it reaches `stop_max_s` = 60 s (3 x `stop_wait_s`) and the bid is under the line on that look, the stop sells (reason `stop (under the line for 60 s in total)`) through the same IOC ladder, skipping only the confirmation gate. An unreadable book neither bills nor erases. The total is in memory: after a restart it starts again and the old 20 s rule still applies.
+
+Unchanged: the deep stop (30c), the IOC ladder, retry timing (6 s stop retry), the 20 s rule, the blind sale. Choppy-stop extra book reads were not touched (the ladder's fresh read is part of its safety).
+
+New kill switch `ltt_maxhold_off` (default False = cap on; True, junk or unreadable = the old rule; the backup Pi never runs it). Registered in `SHARED_KEYS`, the engine `WATCHER_SYNCED`, the watcher `SYNCED` and `SET_KEYS`, the settings page and the CFG defaults plus the engine `switch()` row. Also off when `ltt_spring_off` is set.
+
+Tests: `tests/suite/t_ltt_spring.py` section J (switch, accounting, flapping end to end, unreadable, restart, switch off) and mutants.
+
+#### Health digest keeps a tiny error sample per hour (issue #1377)
+
+**Section:** Hourly health digest (`docs/claude/release-notes.md`, #1345 entry).
+
+The hourly `health_digest` row kept only an error COUNT, and the console tail rolls over by morning, so overnight errors could not be diagnosed. The hour row now also carries `samples`: up to 3 DISTINCT labels of the form `ExceptionType@function`, only when that hour had errors. `HD["samp"]`, `hd_sample()` (labels cut to plain identifier characters, never message text, amounts, keys, balances or identity), `HD_SAMP_MAX = 3`.
+
+Sources: a console line that names an exception (`hd_note_error`: the matched type name plus the name of the function that logged it) and the uncaught main/thread exception hooks (`_hd_sink`: exception class name plus the innermost traceback function). The sample resets after each hour row. `tools/read_prod_logs.py --digest` prints an `error sample:` line under an hour that has one; `--json` shows it in `data`.
+
+Record and display only: no decision path reads it (guard test), best-effort (never raises), covered by the existing `health_digest_off` kill switch (no row is written when it is on; no new switch). Nothing touches buying, selling, sizing or any limit.
+
+Tests: `tests/suite/t_health_digest.py` section I (labels, cap, distinct, hooks, sanitising, hour reset, kill switch, record-only guard) and section F (reader line).
+
+#### Fresh-book automatic single sale (MONEY PATH)
+
+**Section:** Smart Sell for singles (`smart_sell_singles`, `sell_single_now`). Kill switch `fresh_sell_off` (default False = on; True, junk or an unreadable settings file = exactly the old behaviour).
+
+**Why:** On Dec 18 an automatic single-market sale failed 5 times with "0 sold" over 11 minutes. It priced the fill-now order off the saved single-market bid (`SINGLES["mk"]`, up to `SINGLES_SELL_AGE` = 180 s old) while the real book had moved below the limit. The manual `single_sell` path already re-reads the book first; the automatic path did not.
+
+**What changes (only the automatic single sale, right before `sell_single_now`):**
+1. After every existing gate (decision, thin-market check, backoff, caps, sale bar), ONE `book_depth(ticker, max_age=0)` read (the same helper the live entry exit ladder uses; its own 10 s timeout) prices the order from the fresh bid on the side held. One read per attempt, no loop.
+2. `fresh_single_sale` returns nothing to send (the pass just looks again later) when the fresh book has no bid, is wider than `LIVE_SPREAD`, or the limit's value after fees is under the sale's own floor (the threshold `single_sell_reason` returned, so take profit / smart / lock-in / cut-loss lines are never undercut), or, for a bars-spring sale, under what was paid.
+3. A refused or "0 sold" try steps the NEXT limit down 1c per earlier refusal of the same sale (`SELL_FAILS[...]["n"]`), so 0, 1 or 2c in practice (the 3-failure wait resets the count; `FRESH_SELL["max_c"]` = 4c is only the outer bound), and only while the floor above still holds.
+4. If the book cannot be read (or an account 429 cooldown is running: no extra read), the saved price is used exactly as before.
+5. Pause, a hands-off marker and a manual sale are re-read AFTER the book read; any one of them sends nothing.
+
+**Kept as is:** reduce-only, IOC, the `check:` outcome is never resent, the existing 3-failure backoff (`sell_backoff_note`), the daily cap, Pause. Combo sales and the live entry ladder are untouched.
+
+**429 pressure:** at most one extra book read per actual sale attempt (not per pass), none during a cooldown, none while a sale is backed off or no sale rule fires.
+
+**Switch** in all six places: engine `SHARED_KEYS`, `WATCHER_SYNCED`, `CFG` default and the engine's `switch()` row; watcher `SYNCED` and `SET_KEYS`; `watcher/spa/settings.js` `tgl()` row.
+
+**Tests:** `tests/suite/t_fresh_sell.py` (end to end with Kalshi faked, plus 16 source mutants).
+
 ### Added in release 2026.12.18.211 (folded from docs/changes)
 
 In plain English: the live entry trade now cuts its size after a run of losing stops, waits longer before it sells on a stop, and rests a market after a loss (#1369). Full auto's combo buys skip cheap longshots and combos offered at too little of fair, and no longer buy in bursts (#1370, with review nits in #1373). Every bet now leaves one record-only audit row (#1372). Two small hedge follow-ups ride along (#1363, #1366). Three new kill switches, `ltt_spring_off`, `combo_edge_off` and `audit_trail_off`. Each is false by default, which means the new behaviour is ON; set one to true to turn that behaviour off and go back to the old rules. No new automatic money movement beyond the existing gates; #1369 and #1370 each passed Opus money review.
