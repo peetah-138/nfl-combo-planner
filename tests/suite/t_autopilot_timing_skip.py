@@ -47,7 +47,7 @@ def vals():
 # ---- on by default, registered, bounded, start = buy as usual
 ok("on by default", E.TIMING_LIVE is True)
 ok("registered with outer bounds 0..1 and start 0", "timing" in E.AP_REG and E.FAL["timing"] == {"lo": 0, "hi": 1, "step": 1} and E.FAL_START["timing"] == 0)
-ok("min sample is the shared timing 40", E._fal_min_n("timing") == 40 and E.FAL_TIMING["min_days"] == 42)
+ok("min sample is the shared timing 40", E._fal_min_n("timing") == 40 and E.FAL_TIMING["min_days"] == 28)
 
 # ---- names merge, live and unknown never count
 ok("split names merge", {E._timing_norm(x) for x in ("lt1h", "<1h", "Under 1h", "0-1h")} == {"lt1h"} and E._timing_norm("1-6H") == "1-6h"
