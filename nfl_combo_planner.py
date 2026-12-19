@@ -29986,10 +29986,7 @@ def ce_read(now):
         "and p_buy > 0 and p_buy < ? and coalesce(pl_real, pl) is not null and ts >= ?", (CEDGE["ls_line"], since))]
     cal = []
     try:                                                      # the calibration evidence is optional: unreadable = the prior factor
-        _rs_table()
-        cal = [(r["ts"], r["chance_model"], r["hit"]) for r in store_rows_strict(
-            "select ts, chance_model, hit from rank_shadow where kind='combo' and n_legs > 1 and hit in (0, 1) and chance_model > 0 and ts >= ? "
-            "order by ts desc limit ?", (since, CEDGE["cal_rows"]))]
+        cal = rs_cal_rows(since, CEDGE["cal_rows"])
     except Exception:
         cal = []
     return {"clv": ce_clv_means(clv, now), "allow": {g: ce_allowance(v, now)[0] for g, v in by.items()},
@@ -44044,6 +44041,14 @@ def rs_tick(now=None):
         return written + done
     except Exception:
         return 0
+
+
+def rs_cal_rows(since, limit):
+    """(ts, chance_model, hit) for settled combos, newest first: the one read of the table, kept here with the recorder (combo edge calibration)."""
+    _rs_table()
+    return [(r["ts"], r["chance_model"], r["hit"]) for r in store_rows_strict(
+        "select ts, chance_model, hit from rank_shadow where kind='combo' and n_legs > 1 and hit in (0, 1) and chance_model > 0 and ts >= ? "
+        "order by ts desc limit ?", (since, limit))]
 
 
 def rank_gate_rows(rows, min_ev=0.02, min_n=RS["min_n"], top=None):
