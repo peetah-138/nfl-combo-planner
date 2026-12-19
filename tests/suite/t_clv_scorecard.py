@@ -53,10 +53,12 @@ ok("longshot net: 40 lost -2 on 10 contracts, 1 win +3 on 4 -> exact",
 ok("verdicts", CS.verdict(c["bet type"]["single"]) == "fine" and CS.verdict(c["bet type"]["4+"]) == "losing"
    and CS.verdict(c["bet type"]["2-3"]) == "too few")
 top = real["summary"]["top"]
-ok("summary: plain English, with sample sizes, losers and non-losers", len(top) <= 5 and any("LOSES" in t and "40 bets" in t for t in top)
-   and any("does NOT lose" in t for t in top), top)
+ok("summary: plain English, with sample sizes, losers and non-losers", len(top) <= 5 and any("clearly behind the close" in t and "40 bets" in t and "95% band" in t for t in top)
+   and any("clearly ahead of the close" in t for t in top) and not any("LOSES" in t for t in top), top)
 text = CS.render(rep)
-ok("too-few flag shown", "TOO FEW BETS TO TELL" in text and "What loses and what does not" in text)
+ok("too-few flag shown", "too few closes" in text and "What is behind the close" in text)
+ok("column heads and footer state the different subsets", "CLV c (w/close)" in text and "net c/ct (settled)" in text
+   and "Footer: CLV is averaged over bets with a closing price; net c/ct" in text and "close %" in text)
 ok("no dollar sign in output", "$" not in text and "$" not in json.dumps(rep))
 # a noisy group is unclear, not ranked
 noisy = [{"clv": x, "net": None, "contracts": None} for x in ([20.0, -20.0] * 20)]
@@ -77,3 +79,41 @@ except sqlite3.Error:
 ok("mode=ro refuses writes", not w)
 ok("empty input renders", "No bought bets" in CS.render(CS.build([], [])))
 ok("main skips on a bad file", CS.main(["--db", os.path.join(tempfile.mkdtemp(), "none.db")]) == 1)
+
+# (1) tiny negative is not a loss: wording is plain, shows the band; a tiny but clear gap is called tiny
+tiny = [{"clv": -0.4 + (5.0 if i % 2 else -5.0), "net": None, "contracts": None, "live": False} for i in range(40)]
+st = CS.stats(tiny)
+ok("tiny negative inside band is unclear, 'slightly behind, can't tell from noise'",
+   CS.verdict(st) == "unclear" and "slightly behind the close, can't tell from noise" in CS._phrase(st, "unclear") and CS._band(st).count("to") == 1, st)
+tight = [{"clv": -0.4, "net": None, "contracts": None, "live": False} for _ in range(40)]
+tight[0]["clv"] = -0.41
+st2 = CS.stats(tight)
+ok("clear but under 1c is called tiny, not 'clearly'", CS.verdict(st2) == "losing" and "tiny" in CS._phrase(st2, "losing"), CS._phrase(st2, "losing"))
+ok("big clear gap says clearly behind", "clearly behind" in CS._phrase(CS.stats([{"clv": -5.0 + (i % 2) * .1, "net": None, "contracts": None, "live": False} for i in range(40)]), "losing"))
+# (2) CLV too few vs net too few judged separately: 67 singles, 10 with a close, 66 settled
+def mk(i, close, settled=True):
+    return CS.normalise({"mode": "real", "kind": "single", "league": "nba", "bucket": "1-6h", "p_buy": 0.5, "close": close, "stake": 5.0,
+                         "result": "won" if settled else None, "pl": 5.0}, {})
+sep = CS.stats([mk(i, 0.55 if i < 10 else None, settled=i < 66) for i in range(67)])
+ok("CLV too few but net not", sep["few_clv"] and not sep["few_net"] and sep["clv_n"] == 10 and sep["settled"] == 66, sep)
+nt = CS._note(sep)
+ok("note names CLV too few (10 of 30) and not net", "CLV: too few closes (10 of 30)" in nt and "net: too few" not in nt, nt)
+few_net = CS.stats([mk(i, 0.55, settled=i < 5) for i in range(40)])
+ok("net too few but CLV fine", not few_net["few_clv"] and few_net["few_net"] and "net: too few settled (5 of 30)" in CS._note(few_net))
+# (3) uneven coverage warned, coverage % shown; live buys do not count against coverage
+unev = CS.stats([mk(i, 0.55 if i < 73 else None) for i in range(142)])
+ok("73 of 142 closes: 51% and uneven", unev["cover"] == round(73 / 142, 3) and unev["uneven"] and "coverage uneven" in CS._note(unev), unev)
+full = CS.stats([mk(i, 0.55) for i in range(40)])
+ok("full coverage not flagged", full["cover"] == 1.0 and not full["uneven"])
+livers = CS.stats([CS.normalise({"mode": "real", "kind": "single", "p_buy": 0.4, "bucket": "live", "live": 1}, {}) for _ in range(5)])
+ok("live-only group has no coverage figure and no warning", livers["cover"] is None and not livers["uneven"])
+ok("coverage column and warning in the text", "close %" in text and "51%" in CS.render({"min_n": 30, "n": 142, "modes": {"real": {
+   "all": unev, "cuts": {"league": {"nba": unev}}, "summary": {"top": [], "unclear": 0, "too_few": 0}}}}))
+# (5) unknown league, bet type, timing: kept in an 'unknown' bucket, not dropped
+unk = CS.build([{"key": "k1", "mode": "real", "league": None, "kind": None, "bucket": "weird", "p_buy": 0.5, "close": 0.5, "stake": 1.0,
+                 "result": "won", "pl": 1.0}], [])["modes"]["real"]["cuts"]
+ok("unknown league bucket", unk["league"]["unknown"]["n"] == 1 and "other" not in unk["league"], list(unk["league"]))
+ok("unknown bet type bucket", unk["bet type"]["?"]["n"] == 1 and CS._name("bet type", "?") == "Unknown type")
+ok("unknown timing bucket, shown in render", unk["entry age"][None]["n"] == 1 and "Unknown timing" in CS.render(CS.build(
+   [{"key": "k1", "mode": "real", "bucket": "weird", "p_buy": 0.5}], [])))
+ok("unknown league shown in render", "unknown" in CS.render(CS.build([{"key": "k1", "mode": "real", "p_buy": 0.5}], [])))

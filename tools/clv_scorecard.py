@@ -32,8 +32,10 @@ import sys
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MIN_N = 30                      # under this many bets with a readable price: "too few bets to tell", never ranked
+MIN_N = 30                      # under this many bets (with a close for CLV; settled for net): "too few to tell", never ranked
+COVER_WARN = 0.80               # pregame bets with a close under this share: CLV may be biased (which bets get a close?)
 LONGSHOT = 0.30                 # paid under 30 cents a contract
+MATERIAL = 1.0                  # cents: a clear gap smaller than this is called tiny
 DEFAULT_LIMIT = 1000
 AGES = (("live", "During the game"), ("lt1h", "Under 1 hour before"), ("1-6h", "1-6 hours before"),
         ("6-24h", "6-24 hours before"), ("24h+", "A day or more before"), (None, "Unknown timing"))
@@ -80,8 +82,8 @@ def normalise(r, legs):
         net = _num(r.get("pl"))
     won_lost = r.get("result") in ("won", "lost")
     contracts = stake / pb if (stake and pb) else None
-    return {"mode": str(r.get("mode") or "").split("#")[0] or "?", "league": TR.canon_league(r.get("league")) or "other",
-            "type": type_of(r.get("kind"), nlegs), "age": r.get("bucket"), "live": live,
+    return {"mode": str(r.get("mode") or "").split("#")[0] or "?", "league": TR.canon_league(r.get("league")) or "unknown",
+            "type": type_of(r.get("kind"), nlegs), "age": r.get("bucket") if r.get("bucket") in AGE_NAME else None, "live": live,
             "longshot": pb is not None and pb < LONGSHOT, "pb": pb,
             # live buys have no usable close (it came before the buy)
             "clv": None if live or pb is None or cl is None or not 0 <= cl <= 1 else (cl - pb) * 100,
@@ -99,10 +101,14 @@ def stats(rows):
         var = sum((x - mean) ** 2 for x in cl) / (n - 1)
         se = math.sqrt(var / n)
     cts = sum(r["contracts"] for r in setl)
+    pre = sum(1 for r in rows if not r.get("live"))          # live buys never have a close, so coverage is judged on pregame bets
+    cov = n / pre if pre else None
     return {"n": len(rows), "clv_n": n, "clv_c": round(mean, 2) if mean is not None else None,
             "clv_up": round(sum(1 for x in cl if x > 0) / n, 3) if n else None, "se": round(se, 2) if se is not None else None,
             "settled": len(setl), "net_c": round(sum(r["net"] for r in setl) / cts * 100, 2) if cts else None,
-            "few": n < MIN_N}
+            "few": n < MIN_N, "few_clv": n < MIN_N, "few_net": len(setl) < MIN_N,
+            "cover": round(cov, 3) if cov is not None else None, "uneven": cov is not None and n > 0 and cov < COVER_WARN,
+            "band": round(1.96 * se, 2) if se is not None else None}
 
 
 def verdict(s):
@@ -146,8 +152,23 @@ def _name(dim, k):
     return AGE_NAME.get(k, str(k)) if dim == "entry age" else TYPE_NAME.get(k, str(k)) if dim == "bet type" else str(k)
 
 
+def _band(s):
+    h = s["band"] or 0
+    return f"{s['clv_c'] - h:+.1f} to {s['clv_c'] + h:+.1f}"
+
+
+def _phrase(s, v):
+    """Plain wording: only a 95% band clear of zero is 'clearly'; a tiny clear gap is said to be tiny."""
+    if v == "losing":
+        return "clearly behind the close" if abs(s["clv_c"]) >= MATERIAL else "behind the close, but only by a tiny amount"
+    if v == "fine":
+        return "clearly ahead of the close" if abs(s["clv_c"]) >= MATERIAL else "ahead of the close, but only by a tiny amount"
+    return ("slightly behind the close, can't tell from noise" if s["clv_c"] < 0
+            else "slightly ahead of the close, can't tell from noise" if s["clv_c"] > 0 else "level with the close")
+
+
 def summary(cut):
-    """Plain-English top 5: the groups (n >= MIN_N) whose average CLV is furthest from zero and clearly so, losers first."""
+    """Plain-English top 5: the groups (CLV on >= MIN_N bets) whose average CLV is clearly (95% band) away from zero."""
     items = []
     few = 0
     for dim, grp in cut.items():
@@ -160,9 +181,9 @@ def summary(cut):
     clear = sorted((i for i in items if i[3] != "unclear"), key=lambda i: -abs(i[2]["clv_c"]))[:5]
     lines = []
     for dim, k, s, v in clear:
-        what = {"losing": "LOSES against the closing line", "fine": "does NOT lose (beats the close)"}[v]
-        lines.append(f"{_name(dim, k)} ({dim}) {what}: {s['clv_c']:+.1f} cents a contract on average over {s['clv_n']} bets, "
-                     f"{s['clv_up']*100:.0f}% beat the close.")
+        warn = " Close data is patchy for this group, so treat it with care." if s["uneven"] else ""
+        lines.append(f"{_name(dim, k)} ({dim}) is {_phrase(s, v)}: {s['clv_c']:+.1f} cents a contract on average over {s['clv_n']} bets "
+                     f"with a close (95% band {_band(s)}), {s['clv_up']*100:.0f}% beat the close.{warn}")
     return {"top": lines, "unclear": sum(1 for i in items if i[3] == "unclear"), "too_few": few}
 
 
@@ -170,29 +191,54 @@ def _fmt(x, f):
     return "   n/a" if x is None else f.format(x)
 
 
+def _note(s):
+    out = []
+    if s["few_clv"] and s["clv_n"]:
+        out.append(f"CLV: too few closes ({s['clv_n']} of {MIN_N})")
+    elif s["few_clv"]:
+        out.append("CLV: no closes")
+    if s["few_net"]:
+        out.append(f"net: too few settled ({s['settled']} of {MIN_N})")
+    if s["uneven"]:
+        out.append("close coverage uneven, CLV may be biased")
+    if not s["few_clv"] and s["clv_c"] is not None:
+        out.append(_phrase(s, verdict(s)) + (f" (95% band {_band(s)})" if s["band"] is not None else ""))
+    return "; ".join(out)
+
+
 def render(rep):
     lines = [f"CLV scorecard: {rep['n']} bought bets. CLV = closing price minus price paid, cents per contract (positive = the market "
-             f"moved our way). A group under {rep['min_n']} bets with a readable close is flagged TOO FEW and never ranked."]
+             f"moved our way).",
+             "  CLV columns count only bets WITH a closing price. Net c/ct counts only SETTLED (won/lost) bets. These are different "
+             "subsets of the bets, so compare them with care.",
+             f"  CLV and net are each flagged too few under {rep['min_n']} bets in their own subset and never ranked. 'Close %' is the share "
+             f"of pregame bets with a close (live buys never have one); under {COVER_WARN*100:.0f}% the CLV may be biased."]
     if not rep["modes"]:
         lines.append("No bought bets found.")
     for mode, sec in rep["modes"].items():
         a = sec["all"]
-        lines += ["", f"=== [{mode}] {a['n']} bets, {a['clv_n']} with a closing price; average CLV {_fmt(a['clv_c'], '{:+.1f}')} cents/contract ==="]
+        lines += ["", f"=== [{mode}] {a['n']} bets, {a['clv_n']} with a closing price, {a['settled']} settled; average CLV "
+                      f"{_fmt(a['clv_c'], '{:+.1f}')} cents/contract (on bets with a close) ==="]
         for dim, grp in sec["cuts"].items():
             order = ([k for k, _ in AGES] if dim == "entry age" else [k for k, _ in TYPES] if dim == "bet type"
                      else sorted(grp, key=lambda k: -grp[k]["n"]))
-            lines += ["", f"[{mode}] by {dim}", f"  {'group':<26}{'bets':>5}{'w/ close':>9}{'CLV c':>8}{'beat close':>11}{'settled':>8}{'net c/ct':>9}  note"]
+            lines += ["", f"[{mode}] by {dim}", f"  {'group':<26}{'bets':>5}{'w/close':>8}{'close %':>8}{'CLV c (w/close)':>16}{'beat close':>11}"
+                                               f"{'settled':>8}{'net c/ct (settled)':>19}  note"]
             for k in order:
                 if k not in grp:
                     continue
                 s = grp[k]
                 up = "   n/a" if s["clv_up"] is None else f"{s['clv_up']*100:.0f}%"
-                lines.append(f"  {_name(dim, k):<26}{s['n']:>5}{s['clv_n']:>9}{_fmt(s['clv_c'], '{:+.1f}'):>8}{up:>11}{s['settled']:>8}"
-                             f"{_fmt(s['net_c'], '{:+.1f}'):>9}  {'TOO FEW BETS TO TELL' if s['few'] else ''}")
+                cv = "   n/a" if s["cover"] is None else f"{s['cover']*100:.0f}%"
+                lines.append(f"  {_name(dim, k):<26}{s['n']:>5}{s['clv_n']:>8}{cv:>8}{_fmt(s['clv_c'], '{:+.1f}'):>16}{up:>11}{s['settled']:>8}"
+                             f"{_fmt(s['net_c'], '{:+.1f}'):>19}  {_note(s)}")
         sm = sec["summary"]
-        lines += ["", f"[{mode}] What loses and what does not (top 5, plain English)"]
-        lines += [f"  {i}. {t}" for i, t in enumerate(sm["top"], 1)] or ["  Nothing is clearly good or bad yet."]
-        lines.append(f"  Not ranked: {sm['unclear']} groups are inside the noise (unclear), {sm['too_few']} have too few bets to tell (under {rep['min_n']}).")
+        lines += ["", f"[{mode}] What is behind the close and what is not (top 5, plain English)"]
+        lines += [f"  {i}. {t}" for i, t in enumerate(sm["top"], 1)] or ["  Nothing is clearly ahead of or behind the close yet."]
+        lines.append(f"  Not ranked: {sm['unclear']} groups are inside the noise (can't tell), {sm['too_few']} have too few bets with a close "
+                     f"to tell (under {rep['min_n']}).")
+    lines += ["", "Footer: CLV is averaged over bets with a closing price; net c/ct (net cents per contract bought) is over settled bets. "
+                  "They are different subsets, so a group can have a solid net and a thin CLV or the reverse."]
     return "\n".join(lines)
 
 
