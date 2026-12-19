@@ -350,6 +350,51 @@ def H():
     fn("w1", NOW + 4)
     E.book_depth = real_bd
     ok("H a recovered bid above the stop line re-holds with no stop try counted", len(WIRE["sells"].calls) == 1 and wtrade()["state"] == "held" and int(wtrade().get("stop_tries") or 0) == 0 and "w1" not in E.LTT_ST["stops"])
+    # (a) the ladder ended because the bid climbed back; a deep drop a few seconds later is still sold at the fast retry, not 30 s later
+    wire_setup(plan=[("none", "no"), ("fill", None)])
+    calls2 = {"n": 0}
+
+    def bd2(tk, max_age=5):
+        calls2["n"] += 1
+        return {"bid": 0.44, "ask": 0.48} if calls2["n"] <= 2 else {"bid": 0.60, "ask": 0.62}
+    E.book_depth = bd2
+    fn("w1", NOW); fn("w1", NOW + 4)
+    E.book_depth = real_bd
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    n_before = len(WIRE["sells"].calls)
+    for dt in (7, 8, 9, 10):
+        fn("w1", NOW + 4 + dt)
+        if len(WIRE["sells"].calls) > n_before:
+            break
+    ok("H after a recovered ladder a 30c deep drop sells within 10 s of the last try", len(WIRE["sells"].calls) > n_before and wtrade()["state"] == "closed", dt)
+    # (b) a refused stop, then a readable bid above the line (memory cleared), then a deep drop: sold at the fast retry
+    wire_setup(plan=[("none", "no"), ("fill", None)])
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    fn("w1", NOW)
+    c_ref = len(WIRE["sells"].calls)
+    WIRE["book"] = {"bid": 0.60, "ask": 0.62}
+    fn("w1", NOW + 6.5)
+    cleared = "w1" not in E.LTT_ST["stops"]
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    fn("w1", NOW + 10)
+    ok("H a refused stop, an above-line read, then a deep drop sells at the fast retry", c_ref == 1 and cleared and len(WIRE["sells"].calls) == 2 and wtrade()["state"] == "closed")
+    # an exit that is not a stop keeps the slow retry (the fast one belongs to stops only)
+    wire_setup(plan=[("none", "no")])
+    E.ltt_mut(lambda st: st["trades"]["w1"].update(exit_why="horizon", exit_at=NOW))
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    fn("w1", NOW + 10)
+    ok("H a non-stop try is not retried at the 6 s stop rhythm", len(WIRE["sells"].calls) == 0)
+    # a two-step ladder: the closed trade records the FRESH bid it sold at
+    wire_setup(plan=[("none", "no"), ("fill", None)])
+    calls3 = {"n": 0}
+
+    def bd3(tk, max_age=5):
+        calls3["n"] += 1
+        return {"bid": 0.44, "ask": 0.48} if calls3["n"] <= 2 else {"bid": 0.46, "ask": 0.48}
+    E.book_depth = bd3
+    fn("w1", NOW); fn("w1", NOW + 4)
+    E.book_depth = real_bd
+    ok("H a two-step ladder closes at the fresh bid it sold at", wtrade()["state"] == "closed" and wtrade().get("exit_c") == 46 and len(WIRE["sells"].calls) == 2, wtrade().get("exit_c"))
     # a readable bid above the line clears the stop memory; an unreadable read does not
     wire_setup()
     drive(fn, [WIDE])
@@ -451,6 +496,45 @@ def G():
         sold, err, pr, av, info = mm("T", 10, 44, 50, 60.0, 0)
         return len(WIRE["sells"].calls)
     ok("G mutant: the ladder does not re-check the bid is caught", m is not None and climb(E.ltt_exit_ladder) == 1 and climb(m) == 2)
+    m = mutated("ltt_manage_held", 'stopped = spring and str(tr.get("exit_why") or "").startswith("stop")', 'stopped = bool(mem) and str(tr.get("exit_why") or "").startswith("stop")')
+
+    def fastretry(mm):
+        wire_setup(plan=[("none", "no"), ("fill", None)])
+        WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+        mm("w1", NOW)
+        WIRE["book"] = {"bid": 0.60, "ask": 0.62}
+        mm("w1", NOW + 6.5)
+        WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+        mm("w1", NOW + 10)
+        return len(WIRE["sells"].calls) == 2
+    ok("G mutant: the fast retry only while the stop memory lives is caught", m is not None and fastretry(E.ltt_manage_held) and not fastretry(m))
+    m = mutated("ltt_manage_held", '        mem["reads"] = 0 ', '        pass ')
+
+    def unread_reset(mm):
+        wire_setup()
+        return drive(mm, [(48, 50), None, (48, 50)], step=4.0)
+    ok("G mutant: an unreadable read does not reset the confirmations is caught", m is not None and unread_reset(E.ltt_manage_held) is None and unread_reset(m) is not None)
+    m = mutated("ltt_manage_held", 'exit_c=info.get("bid_c") or bid_c', 'exit_c=bid_c')
+
+    def two_step(mm):
+        wire_setup(plan=[("none", "no"), ("fill", None)])
+        k = {"n": 0}
+
+        def bdx(tk, max_age=5):
+            k["n"] += 1
+            return {"bid": 0.44, "ask": 0.48} if k["n"] <= 2 else {"bid": 0.46, "ask": 0.48}
+        E.book_depth = bdx
+        mm("w1", NOW); mm("w1", NOW + 4)
+        return wtrade().get("exit_c")
+    ok("G mutant: exit_c is the first bid, not the ladder's fresh one is caught", m is not None and two_step(E.ltt_manage_held) == 46 and two_step(m) == 44)
+    m = mutated("ltt_exit_ladder", 'if (b.get("bid") or 0) > 0 and b.get("ask") is not None and b["ask"] < 1:', 'if (b.get("bid") or 0) > 0:')
+
+    def onesided(mm):
+        wire_setup(plan=[("none", "no"), ("fill", None)])
+        E.book_depth = lambda tk, max_age=5: {"bid": 0.60, "ask": None}
+        sold, err, pr, av, info = mm("T", 10, 44, 48, 66.0, 0)
+        return len(WIRE["sells"].calls), info["recovered"]
+    ok("G mutant: the ladder trusts a one-sided fresh book is caught", m is not None and onesided(E.ltt_exit_ladder) == (2, False) and onesided(m) == (1, True))
     # regret recorded twice
     m = mutated("ltt_regret_pass", 'and t.get("held_result") is None', "")
     real = (E.ltt_load, E.ltt_mut, E._market_results, E.log_decision)

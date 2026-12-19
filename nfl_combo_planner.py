@@ -63838,7 +63838,7 @@ def ltt_manage_held(tid, now):
         return
     spring = ltt_spring_on()
     mem = LTT_ST["stops"].get(tid) if spring else None            # this trade's stop memory (first stop read, last readable quote), if a stop is in progress
-    stopped = bool(mem) and str(tr.get("exit_why") or "").startswith("stop")
+    stopped = spring and str(tr.get("exit_why") or "").startswith("stop")      # the last try was a stop: look again fast, whether or not the stop memory survived (it is cleared on a recovery)
     if now - float(tr.get("exit_at") or 0) < (LTT["stop_retry_s"] if stopped else LTT["retry_s"]):       # (spring) a refused stop looks again within seconds
         return
     b = book_depth(tk, max_age=LTT["book_age"] if spring else 5) or {}
