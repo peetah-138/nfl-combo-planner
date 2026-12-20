@@ -3,7 +3,7 @@
 # ratio and the CAP HELD / CAP NOT SUPPORTED / COLLECTING verdicts come out at known values; quotes that allow a leg miss and unusable rows are left out;
 # the file opens read-only; the output has no dollar sign; the copied COMBO_SUSPECT equals the engine's; the engine does not read the tool.
 # Each rule has a mutant that must be caught.
-import os, re, json, math, sqlite3, tempfile, importlib.util
+import os, re, json, sqlite3, tempfile, importlib.util
 REPO = os.environ.get("REPO") or os.path.abspath("../..")
 TOOL = os.path.join(REPO, "tools", "combo_suspect_report.py")
 spec = importlib.util.spec_from_file_location("R", TOOL)
