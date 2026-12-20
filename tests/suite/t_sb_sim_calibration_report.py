@@ -42,7 +42,7 @@ big = {"jumps": [7] * 30, "finals": [13.5, -13.5] * 4}
 ok("jump size = mean jump over the spread of final margins (7 / 13.5)", near(R._unit(big), 7 / 13.5) and R._unit(js) is None)
 ok("borrowing: shrunk toward the pool; nothing of its own = the pool; no pool = its own",
    near(R.borrow(0.2, 10, 0.4), 1 / 3) and R.borrow(None, 0, 0.4) == 0.4 and R.borrow(0.2, 10, None) == 0.2 and R.borrow(None, 0, None) is None)
-rows, pooled = R.metric_rows({"nfl": pv, "nba": [0.01, 1.0, 1]}, R._vol, 2, 5)
+rows, pooled = R.metric_rows({"nfl": pv, "nba": [0.01, 1.0, 1]}, R._vol, 2, 20)
 st = {r[0]: r for r in rows}
 ok("a league under the floor is COLLECTING and shows a borrowed value", st["nfl"][3] == "COLLECTING" and st["nba"][3] == "COLLECTING" and st["nba"][4] is not None and st["nba"][4] != st["nba"][1])
 rows, pooled = R.metric_rows({"nfl": [1.0, 1.0, 50]}, R._vol, 2, 40)
