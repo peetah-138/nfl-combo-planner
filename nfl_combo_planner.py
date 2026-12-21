@@ -21889,6 +21889,13 @@ def maker_pass(games, book_snap, alert=None, log=print):
             break
         oid, status = None, "watching"
         if mode == "on":
+            over = killer_overlap([{"ticker": x["ticker"], "event": x.get("event") or "", "pick": x.get("pick")}])
+            if over:                                   # #374: a game already at the overlap line (or bets unreadable) = no new real order
+                if now - _CAP_LOGGED.get("maker_overlap", 0) > 600:      # said once in a while, not every pass
+                    _CAP_LOGGED["maker_overlap"] = now
+                    log("standing order not posted:", "couldn't check your open bets on this game"
+                        if over.startswith(KILLER_OVERLAP_UNREAD) else "this game is already at the overlap line")
+                continue
             try:
                 oid = _maker_post(x["ticker"], n, price, kick - MAKER["cancel_mins"] * 60)
                 status = "posted"

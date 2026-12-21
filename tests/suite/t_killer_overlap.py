@@ -278,12 +278,12 @@ def t_panel_and_orders():
 
 
 def t_untouched():
-    """Only killer_act asks; the hedge, standing orders, the panel's auto-buy and watch mode never do."""
+    """Only killer_act and the real standing-order post (#374, t_maker_overlap) ask; the hedge, the panel's auto-buy and watch mode never do."""
     calls = [i for i in range(len(SRC)) if SRC.startswith("killer_overlap(", i) and not SRC.startswith("def ", i - 4)]
     owners = {SRC.rfind("\ndef ", 0, i) for i in calls}
     names = sorted(SRC[o + 5:SRC.index("(", o + 5)] for o in owners)
-    ok(f"killer_overlap is called only from killer_act ({names})", names == ["killer_act"])
-    for fn in ("hedge_for", "place_hedge", "maker_pass", "panel_exec", "_buy_panel_bet", "_killer_combo", "_killer_single"):
+    ok(f"killer_overlap is called only from killer_act ({names})", names == ["killer_act", "maker_pass"])
+    for fn in ("hedge_for", "place_hedge", "panel_exec", "_buy_panel_bet", "_killer_combo", "_killer_single"):
         i = SRC.find(f"\ndef {fn}(")
         body = SRC[i:SRC.index("\ndef ", i + 10)] if i >= 0 else ""
         ok(f"{fn} doesn't use the killer guard", i < 0 or ("killer_overlap" not in body and "killer_exposure" not in body))

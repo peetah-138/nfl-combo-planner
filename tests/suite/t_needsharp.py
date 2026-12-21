@@ -28,6 +28,7 @@ E.role_backup = lambda: False
 E.can_trade = lambda: True
 E.week_spend = lambda *a, **k: 0.0
 E.maker_fair = lambda x: x["fair"]
+E.killer_overlap = lambda legs: None   # the same-game guard on standing orders (#374) has its own test, t_maker_overlap
 POSTS = []
 E._maker_post = lambda t, n, price, exp: POSTS.append((t, n, price)) or "oid-1"
 
