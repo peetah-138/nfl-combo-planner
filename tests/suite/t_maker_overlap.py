@@ -104,7 +104,8 @@ def t_at_line():
     run(logs)
     ok("standing order on a game with 2 open bets: nothing posted, no row, no Kalshi write",
        not POSTS and not SENT and not E.store_rows("select * from maker"))
-    ok("...with a plain reason in the log", any("you already have 2 open bets" in x for x in logs))
+    ok("...with a plain reason in the log", any("already at the overlap line" in x for x in logs))
+    ok("...and no dollar figure in the log line", not any("$" in x for x in logs if "standing order not posted" in x))
     run(logs)
     ok("...said once, not every pass", sum(1 for x in logs if "standing order not posted" in x) == 1)
 
