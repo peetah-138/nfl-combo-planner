@@ -149,6 +149,56 @@ def t_unchanged():
     ok("at the line with the switch on is still blocked (control)", not BOUGHT)
 
 
-for n, f in (("at_line", t_at_line), ("pct_line", t_pct_line), ("unreadable", t_unreadable),
+def t_stays_out():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    setup([A], bets=[combo([GA + "-AAA", GB + "-CCC"], 4.0), combo([GA + "-BBB"], 3.0)])
+    E.panel_exec()
+    real = E.panel_get("real")
+    ok("an overlap skip is not offered again as an extra", E._extras_filter([A], real) == [])
+    ACCT.update(bets=[])
+    E.panel_save_draft(dict(real, items=[A]), "extra")
+    E.panel_add([A["id"]], "extra")
+    ok("...and can't be added back today", items()[A["id"]]["state"] == "skipped" and not BOUGHT)
+    r = E.panel_reprice(A["id"])
+    ok("...and a fresh price agrees with the skip", r["ok"] and r["would"] is False and "overlap" in r["why"])
+
+
+def t_siblings():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600); B = mk(GA + "-BBB", GA, now + 9 * 3600)
+    setup([A], bets=[combo([GA + "-CCC"], 2.0)])
+    E._set_items(E._panel_day(), "real", {B["id"]: dict(B, state="scheduled", _new=True)})
+    E.panel_exec()
+    c = items()
+    ok("one open bet + two waiting panel bets on a game: the first is bought, the second skipped",
+       len(BOUGHT) == 1 and c[A["id"]]["state"] == "bought" and c[B["id"]]["state"] == "skipped")
+
+
+def t_long_unread():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    setup([A])
+    ACCT.update(pos_err=RuntimeError("down"))
+    E.PANEL_UNREAD_TOLD["day"] = ""
+    first = E.panel_exec()
+    E._set_items(E._panel_day(), "real", {A["id"]: {"bets_since": time.time() - E.PANEL_UNREAD_AFTER - 1}})
+    second, third = E.panel_exec(), E.panel_exec()
+    ok("reads failing for a while: told once, not at first and not again",
+       not first and len(second) == 1 and "couldn't be checked" in second[0] and not third)
+    E._set_items(E._panel_day(), "real", {A["id"]: {"hold": "bets", "bets_since": None}})
+    E.panel_exec()
+    ok("...a hold set without a start time gets one", items()[A["id"]].get("bets_since"))
+    out = E.panel_exec(paused=True)
+    ok("...the unread note goes when the hold changes", items()[A["id"]]["hold"] == "paused" and not items()[A["id"]]["note"])
+    E._set_items(E._panel_day(), "real", {A["id"]: {"hold": "bets", "kick": time.time() + 60}})
+    keep = E._start_ok
+    E._start_ok = lambda *a, **k: False
+    try:
+        out = E.panel_exec()
+    finally:
+        E._start_ok = keep
+    ok("...and a game starting while unread is skipped with that reason",
+       "couldn't be checked" in items()[A["id"]]["note"] and any("couldn't be checked" in x for x in out) and not BOUGHT)
+
+
+for n, f in (("stays_out", t_stays_out), ("siblings", t_siblings), ("long_unread", t_long_unread), ("at_line", t_at_line), ("pct_line", t_pct_line), ("unreadable", t_unreadable),
              ("one_read", t_one_failed_read_per_pass), ("unchanged", t_unchanged)):
     safe(n, f)
