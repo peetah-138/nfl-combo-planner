@@ -1,0 +1,154 @@
+# CHECK: group=engine
+# The panel's own auto-buy respects the overlap guard (issue #374, the other half after standing orders). A real panel
+# bet is NOT bought on a game that already has overlap_n open bets or overlap_pct of the sizing base at risk (same
+# Settings switch and numbers as killer deals); the bet being checked never counts against itself; unreadable open bets
+# or balance = it waits (never bought, tried next pass). Stricter only: switch off, paper mode and a game below the line
+# behave as before. Fakes only: no network, no orders.
+import os, time, tempfile, importlib.util, traceback
+os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
+spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.injury_note = lambda code, *teams, hours=48: ([], False)
+import datetime as _dt; _u = _dt.datetime.now(_dt.timezone.utc); E.PACIFIC = _dt.timezone(_dt.timedelta(hours=round(12 - _u.hour - _u.minute / 60)))
+E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
+E.MAIN_SAVED = os.path.join(E.HERE, "no_shared_settings.json")
+E.SIZING_FILE = os.path.join(E.HERE, "s.json"); E.CUTOFF_FILE = os.path.join(E.HERE, "c.json")
+E.REBUILD_FLAG = os.path.join(E.HERE, "panel_rebuild.flag"); E.REBUILD_STATE = os.path.join(E.HERE, "combo_rebuild.json")
+E.BUY_FLAG = os.path.join(E.HERE, "panel_buy.flag")
+E.account_events = lambda *a, **k: set()
+E.kalshi_send = lambda *a, **k: {}
+ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
+now = time.time()
+BOUGHT = []
+E.book_depth = lambda t, max_age=60: {"ask": 0.50, "bid": 0.49}
+E.buy_single = lambda t, n, px: (BOUGHT.append((t, n, px)) or (n, None))
+E.CFG.update(overlap_guard=True, overlap_n=2, overlap_pct=8)
+E.store_x("create table if not exists killer(ts real, kind text, legs text, picks text, mode text, status text, "
+          "stake real, pays real, pct real, why text, outcome text)")
+E.store_x("create table if not exists maker(ts real, ticker text, pick text, mode text, price real, n int, fair real, "
+          "status text, order_id text, filled real, outcome text, updated real, kick real, why text)")
+ACCT = {"bets": [], "pos": [], "bets_err": None, "pos_err": None, "balance": 500.0, "reads": 0}
+
+
+def fake_cap_bets(now=None):
+    if ACCT["bets_err"]:
+        raise ACCT["bets_err"]
+    return list(ACCT["bets"])
+
+
+def fake_positions():
+    ACCT["reads"] += 1
+    if ACCT["pos_err"]:
+        raise ACCT["pos_err"]
+    return list(ACCT["pos"])
+
+
+E.cap_bets = fake_cap_bets
+E._positions_strict = fake_positions
+GA, GB = "KXNBAGAME-26NOV23AAABBB", "KXNBAGAME-26NOV23CCCDDD"
+
+
+def combo(tickers, cost):
+    return {"status": "pending", "cost": cost, "legs": [{"ticker": t, "event": t.rsplit("-", 1)[0]} for t in tickers]}
+
+
+def pos(t, cost):
+    return {"ticker": t, "position_fp": "3.00", "market_exposure_dollars": f"{cost:.2f}"}
+
+
+def mk(t, ev, k):
+    l = {"ticker": t, "event": ev, "pick": t, "p": 0.50, "fair": 0.60}
+    E.KICKOFF[ev] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(k))
+    return E._cand("single", "nba", [l], 0.60, 0.1, "w", price=0.50)
+
+
+def setup(cands, bets=(), pos_=(), balance=500.0):
+    ACCT.update(bets=list(bets), pos=list(pos_), bets_err=None, pos_err=None, balance=balance, reads=0)
+    E.ACCT_CACHE.update(at=time.time(), value=(list(bets), balance, "test"))
+    E.store_x("delete from panel", ())
+    for t in ("killer", "maker"):
+        E.store_x(f"delete from {t}")
+    E.PANEL_POOL.clear(); E.PANEL_POOL["nba"] = (time.time(), cands)
+    BOUGHT.clear()
+    p = E.build_panel(); E.panel_save_draft(p, "real")
+    E.panel_approve(None, "all", at=p["at"])
+
+
+def items():
+    return {c["id"]: c for c in E.panel_get("real")["items"]}
+
+
+def safe(name, fn):
+    try:
+        fn()
+    except Exception:
+        print("FAIL " + name + " raised: " + traceback.format_exc().strip().splitlines()[-1])
+
+
+def t_at_line():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    setup([A], bets=[combo([GA + "-AAA", GB + "-CCC"], 4.0), combo([GA + "-BBB"], 3.0)])
+    out = E.panel_exec()
+    st = items()[A["id"]]
+    ok("panel bet on a game with 2 open bets: not bought", not BOUGHT and st["state"] == "skipped")
+    ok("...with plain words and no dollar figure on the card or in the message",
+       "overlap" in st["note"] and "$" not in st["note"] and not any("$" in x for x in out))
+
+
+def t_pct_line():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    setup([A])
+    base = E._overlap_base()
+    setup([A], pos_=[pos(GA + "-BBB", round(base * 0.08 + 0.5, 2))])
+    E.panel_exec()
+    ok("panel bet on a game with 8%+ of the base at risk: not bought", not BOUGHT and items()[A["id"]]["state"] == "skipped")
+
+
+def t_unreadable():
+    for name, fn in (("combos unreadable", lambda: ACCT.update(bets_err=E.CapUnknown("no read"))),
+                     ("positions unreadable", lambda: ACCT.update(pos_err=RuntimeError("429"))),
+                     ("no balance", lambda: E.ACCT_CACHE.update(value=([], None, "test")))):
+        A = mk(GA + "-AAA", GA, now + 9 * 3600)
+        setup([A])
+        fn()
+        E.panel_exec()
+        c = items()[A["id"]]
+        ok(f"panel bet, {name}: not bought, waits for the next pass", not BOUGHT and c["state"] == "scheduled" and c.get("hold") in ("bets", "balance"))
+    ACCT.update(bets_err=None, pos_err=None)
+    E.ACCT_CACHE.update(at=time.time(), value=([], 500.0, "test"))
+    E.panel_exec()
+    ok("...and is bought on a later pass once the bets read again", len(BOUGHT) == 1 and items()[A["id"]]["state"] == "bought")
+
+
+def t_one_failed_read_per_pass():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600); B = mk(GB + "-CCC", GB, now + 10 * 3600)
+    setup([A, B])
+    ACCT.update(pos_err=RuntimeError("down"), reads=0)
+    E.panel_exec()
+    ok("two bets, positions down: both wait and the account was read once, not per bet", not BOUGHT and ACCT["reads"] == 1)
+
+
+def t_unchanged():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    setup([A])
+    E.panel_exec()
+    ok("clear game: bought as before (the bet doesn't count against itself)", len(BOUGHT) == 1 and items()[A["id"]]["state"] == "bought")
+    A = mk(GA + "-AAA", GA, now + 9 * 3600); B = mk(GB + "-CCC", GB, now + 10 * 3600)
+    setup([A, B], bets=[combo([GA + "-AAA", GB + "-CCC"], 4.0)])
+    E.panel_exec()
+    ok("one open bet on the game (under the line), another panel bet waiting: both bought as before", len(BOUGHT) == 2)
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    setup([A], bets=[combo([GA + "-AAA", GB + "-CCC"], 4.0), combo([GA + "-BBB"], 3.0)])
+    E.CFG["overlap_guard"] = False
+    try:
+        E.panel_exec()
+        ok("switch off: a game at the line is bought as before", len(BOUGHT) == 1)
+    finally:
+        E.CFG["overlap_guard"] = True
+    setup([A], bets=[combo([GA + "-AAA", GB + "-CCC"], 4.0), combo([GA + "-BBB"], 3.0)])
+    E.panel_exec()
+    ok("at the line with the switch on is still blocked (control)", not BOUGHT)
+
+
+for n, f in (("at_line", t_at_line), ("pct_line", t_pct_line), ("unreadable", t_unreadable),
+             ("one_read", t_one_failed_read_per_pass), ("unchanged", t_unchanged)):
+    safe(n, f)

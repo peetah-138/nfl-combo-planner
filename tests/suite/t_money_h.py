@@ -7,6 +7,7 @@
 import os, time, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.CFG["overlap_guard"] = False   # (#374) this test is not about the overlap guard (see t_panel_overlap)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.HELD_FILE = os.path.join(E.HERE, "held_events.json")
 ok = lambda n, c, *x: print(("PASS " if c else "FAIL ") + n + ("" if c or not x else " :: " + repr(x)))

@@ -9,6 +9,7 @@
 import os, re, time, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.CFG["overlap_guard"] = False   # (#374) this test is not about the overlap guard (see t_panel_overlap)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.ORDER_LEDGER = os.path.join(E.HERE, "orders.json")
 E.set_league("nba")
