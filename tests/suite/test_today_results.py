@@ -102,6 +102,17 @@ with sync_playwright() as pw:
     box = pg.evaluate("(e=>{const r=e.getBoundingClientRect();return [r.top,r.height,r.width]})(document.querySelector('.tdy'))")
     if box[2] > 390 or box[1] < 44: bad(f"strip size at phone width: {box}")
     if pg.evaluate("document.documentElement.scrollWidth > innerWidth + 1"): bad("Today strip scrolls sideways at 390px")
+    SPL = {"combos": {"pl": 12.34, "n": 3}, "singles": {"pl": -4.5, "n": 2}, "net": 7.84}
+    pg.evaluate("(x=>{S.live=Object.assign({}, S.live, {today_split:x});})(" + json.dumps(SPL) + ")")
+    html = pg.evaluate("todayStrip(S.live, 4)")
+    for want in ("+$7.84", "5</b> settled", "Combos", "+$12.34", "Singles", "\u2212$4.50", "Combined net"):
+        if want not in html: bad(f"split Today strip is missing {want!r}")
+    if html.count("Combined net") != 1 or html.count("+$7.84") != 2: bad("combined net shows in the headline and the last line")
+    pg.evaluate("document.getElementById('main').innerHTML=todayStrip(S.live,4)")
+    if pg.evaluate("document.documentElement.scrollWidth > innerWidth + 1"): bad("split Today strip scrolls sideways at 390px")
+    if "Combos" in pg.evaluate("todayStrip({today:{pl:1,won:1,cashed:0,lost:0},today_split:{combos:{pl:0,n:0},singles:{pl:0,n:0},net:0},fa_today:null},0)"): bad("nothing settled: no split lines")
+    pg.evaluate("S.live=Object.assign({}, S.live, {today_split:null})")
+    if "Combined net" in pg.evaluate("todayStrip(S.live, 4)"): bad("an older Mac with no split sends no split lines")
     if pg.evaluate("todayStrip({today:null,fa_today:null},0)").count("Nothing settled yet") != 1: bad("no settled bets: say so, no invented zero profit")
     if "Full auto" in pg.evaluate("todayStrip({today:{pl:0,n:0},fa_today:null},0)"): bad("no full-auto data: no full-auto line")
     lv = open('wtest/spa/live.js').read()

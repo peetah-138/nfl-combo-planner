@@ -8036,6 +8036,9 @@ def recap(day=None):
         b["what"] = b["what"].strip()
     out["singles"] = sum(1 for b in out["bets"] if b.get("kind") != "combo")   # how many rows are single-game bets (the card says so)
     out["pl"] = round(sum(b["pl"] for b in out["bets"]), 2)
+    _cb = [b for b in out["bets"] if b.get("kind") == "combo"]
+    _sb = [b for b in out["bets"] if b.get("kind") != "combo"]
+    out["split"] = split_net(sum(b["pl"] for b in _cb), len(_cb), sum(b["pl"] for b in _sb), len(_sb))   # display only: the same bets as `pl`, printed as Combos / Singles / Combined
     out["won"] = sum(1 for b in out["bets"] if b["pl"] > 0)
     out["lost"] = sum(1 for b in out["bets"] if b["pl"] < 0)                    # a break-even bet is neither up nor down
     if out["bets"]:
@@ -9236,6 +9239,37 @@ def day_money(mine):
         lost += st == "lost"
     return {"back": round(back, 2), "cost": round(cost, 2), "pl": round(back - cost, 2),
             "won": won, "cashed": cashed, "lost": lost}
+
+
+def split_net(combo_pl, combo_n, single_pl, single_n):
+    """Display only (issue: Live net shows combos only): the three lines Live and the Yesterday card print, Combos,
+    Singles and the Combined net. The combined figure is the sum of the two ROUNDED lines, so the lines always add up
+    on screen. Never read by an order, a size or a gate."""
+    c, s = round(combo_pl or 0.0, 2), round(single_pl or 0.0, 2)
+    return {"combos": {"pl": c, "n": int(combo_n or 0)}, "singles": {"pl": s, "n": int(single_n or 0)}, "net": round(c + s, 2)}
+
+
+def single_day_money(day=None):
+    """Display only: what FINISHED single-game bets (won, lost or sold early) made on one Pacific day (default today), from
+    the ledger, which is written from Kalshi's own fills and settlements. Combos are skipped (day_money has them) and so
+    are open bets and rows with no close time, so a bet still riding is never counted as money made. Never raises:
+    a broken ledger reads as no singles. Returns {pl, n}."""
+    day = day or dt.datetime.now(PACIFIC).date().isoformat()
+    pl, n = 0.0, 0
+    if not STORE.get("db"):
+        return {"pl": 0.0, "n": 0}
+    try:
+        for r in _ledger_rows():
+            if r.get("kind") == "combo" or is_combo(r.get("ticker") or "") or r.get("status") not in ("won", "lost", "sold") or not r.get("closed"):
+                continue
+            if dt.datetime.fromtimestamp(r["closed"], PACIFIC).date().isoformat() != day:
+                continue
+            pl += round(r.get("back") or 0.0, 2) - (r.get("cost") or 0.0)
+            n += 1
+    except Exception as err:
+        console_note(f"today singles: {type(err).__name__}")
+        return {"pl": 0.0, "n": 0}
+    return {"pl": round(pl, 2), "n": n}
 
 
 # ---- bets you placed on Kalshi yourself vs. ones the app bought ----
@@ -11048,7 +11082,9 @@ def live_view(mine, views, plan, chance_one, balance):
     week_pl = sum((a["back"] if a["status"] == "cashed" else a["pays"] if a["status"] == "won" else 0) - a["cost"]
                   for a in settled)
     today = day_money(MINE.get("acct") or mine)
-    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "fa_today": fa_today_view(), "singles": singles, "singles_ok": singles_ok,
+    _sd = single_day_money()
+    today_split = split_net(today["pl"], today["won"] + today["cashed"] + today["lost"], _sd["pl"], _sd["n"])   # display only: `today` (combos) is left as it was
+    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "today_split": today_split, "fa_today": fa_today_view(), "singles": singles, "singles_ok": singles_ok,
             "auto_sell": bool(CFG.get("auto_sell")),
             "riding": sum(1 for v in views if v["group"] == "pending"),
             "staked": round(sum(v["cost"] for v in views if v["group"] == "pending"), 2),
