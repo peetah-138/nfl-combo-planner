@@ -35,6 +35,7 @@ def section(name, fn):
 def reset(off=None):
     for k, v in REAL.items():
         setattr(E, k, v)
+    E.mom_flush()                      # finish the last case's writes: the background writer may be mid-write
     E.STORE["db"].execute("drop table if exists combo_post"); E.STORE["db"].commit()
     E.CPS.update(tbl=None, prune=0.0, max_rows=60000, keep_days=90)
     E.CPS["seen"].clear(); E.CPS["done"].clear()

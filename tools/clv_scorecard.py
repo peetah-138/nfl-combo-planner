@@ -43,10 +43,10 @@ AGE_NAME = dict(AGES)
 TYPES = (("single", "Single"), ("2-3", "2-3 legs"), ("4+", "4+ legs"), ("combo?", "Combo, legs unknown"), ("?", "Unknown type"))
 TYPE_NAME = dict(TYPES)
 
-TIMING_SQL = ("select key, mode, day, kind, league, live, bucket, p_buy, close, stake, result, pl, pl_real from timing_log")
+TIMING_SQL = ("select key, mode, day, kind, league, live, bucket, p_buy, close, stake, result, pl, pl_real from timing_log order by day desc")
 LEGS_SQL = ("select panel.mode mode, panel.day day, json_extract(i.value,'$.id') id, json_array_length(i.value,'$.legs') nlegs "
             "from panel, json_each(panel.body,'$.items') i where (panel.mode in ('real','paper','lab') or panel.mode like 'real#%') "
-            "and json_extract(i.value,'$.state') in ('bought','paper')")
+            "and json_extract(i.value,'$.state') in ('bought','paper') order by panel.day desc")
 
 
 def _load_timing_report():
@@ -266,6 +266,9 @@ def from_prod(limit=DEFAULT_LIMIT):
     for sql in (TIMING_SQL, LEGS_SQL):
         p = subprocess.run([sys.executable, os.path.join(HERE, "read_prod_logs.py"), "--source", "db", "--sql", sql, "--json",
                             "--limit", str(limit)], capture_output=True, text=True, timeout=120)
+        sys.stderr.write(p.stderr or "")                    # includes the "answer was cut short" warning
+        if p.returncode:
+            raise subprocess.SubprocessError(f"the production read failed (exit {p.returncode})")
         out.append(TR.parse_prod_lines(p.stdout))
     return out[0], out[1]
 

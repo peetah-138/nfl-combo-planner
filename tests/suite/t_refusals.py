@@ -18,6 +18,7 @@ def engine(name):
 
 
 E = engine("E")
+E.CFG["overlap_guard"] = False   # (#374) this test is not about the overlap guard (see t_panel_overlap)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.ORDER_LEDGER = os.path.join(E.HERE, "orders.json")
 E.RESTRICT_FILE = os.path.join(E.HERE, "combo_kalshi_block.json")
