@@ -60,6 +60,7 @@ function recapCard(){const r=S.recap;if(!r||!r.bets||(!r.bets.length&&!(r.settli
  return `<div class="card recap"><div class="rh"><div><div class="m" style="font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">Yesterday</div>
   ${r.bets.length?`<b style="font-size:26px" class="${r.pl>=0?'up':'down'}">${smoney(r.pl)}</b> `:''}<span class="m rcsum">${r.bets.length?`<span>${r.won} up ·</span> <span>${r.lost} down${r.singles||r.settling?' ·':''}</span>${r.singles?` <span>${r.singles} single-game${r.settling?' ·':''}</span>`:''}${r.settling?` <span>${r.settling} still settling</span>`:''}`:`<span>${r.settling} bet${r.settling===1?'':'s'} still settling</span>`}</span></div>
   <button class="x" onclick="try{localStorage.setItem('cw_recap',new Date().toDateString())}catch(e){};S.recap=null;renderLive()">✕</button></div>
+  ${r.bets.length&&typeof netLines==='function'?netLines(r.split):''}
   ${r.best&&r.best.pl>0?`<div class="mini">Best<b class="up">${esc(r.best.what)} ${smoney(r.best.pl)}</b></div>`:''}${r.worst&&r.worst.pl<0?`<div class="mini">Worst<b class="down">${esc(r.worst.what)} ${smoney(r.worst.pl)}</b></div>`:''}
   ${r.note?`<div class="m" style="font-size:12.5px;margin-top:6px">${esc(r.note)}</div>`:''}${streakNote(r)}</div>`;}
 /* The streak note in the morning recap: days in a row the panel finished up, a flame and a dot per day (up to a week).

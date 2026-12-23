@@ -8,7 +8,9 @@ const tdM=x=>'$'+(+x||0).toFixed(2).replace(/\.00$/,'');
 function todayStrip(d,open){const t=d.today,f=d.fa_today;
  const n=t?(t.won||0)+(t.cashed||0)+(t.lost||0):0;
  const bits=t?[t.won?`${t.won} won`:'',t.cashed?`${t.cashed} cashed out`:'',t.lost?`${t.lost} lost`:''].filter(Boolean).join(' · '):'';
- const head=t&&n?`<b class="tdp ${t.pl>=0?'up':'down'}">${lsm(t.pl)}</b>`:`<span class="tdp tdq">Nothing settled yet</span>`;
+ const sp3=d.today_split;      // Combos, Singles and the Combined net (the Mac sends it; an older Mac sends none and the strip reads as before)
+ const nAll=sp3?sp3.combos.n+sp3.singles.n:n,netAll=sp3?sp3.net:(t?t.pl:0);
+ const head=nAll?`<b class="tdp ${netAll>=0?'up':'down'}">${lsm(netAll)}</b>`:`<span class="tdp tdq">Nothing settled yet</span>`;
  let sp='',fa='',bar='';
  if(f&&f.cap!=null){const fr=f.cap>0?Math.max(0,Math.min(1,(+f.spent||0)/f.cap)):0;
   sp=`<span class="tdsp">Spent <b>${tdM(f.spent)}</b> of ${tdM(f.cap)}</span>`;
@@ -18,7 +20,12 @@ function todayStrip(d,open){const t=d.today,f=d.fa_today;
  const bw=(()=>{try{return typeof Record!=='undefined'?Record.words(d):''}catch(e){return ''}})();
  return `<button type="button" class="tdy" onclick="tdyGo()" aria-label="Today.${sw?' '+sw+'.':''}${bw?' '+bw+'.':''} Tap for the day's results.">
   <span class="tdh"><span class="tdl">Today</span>${head}${typeof Streak!=='undefined'?(()=>{try{return Streak.chip(d)}catch(e){return ''}})():''}<span class="tdg" aria-hidden="true">›</span></span>
-  <span class="tds"><span><b>${n}</b> settled${bits?` <small>${bits}</small>`:''}</span><span><b>${open}</b> open</span>${sp}${typeof Record!=='undefined'?(()=>{try{return Record.chip(d)}catch(e){return ''}})():''}</span>${bar}${fa}</button>`;}
+  <span class="tds"><span><b>${nAll}</b> settled${bits?` <small>${bits}</small>`:''}</span><span><b>${open}</b> open</span>${sp}${typeof Record!=='undefined'?(()=>{try{return Record.chip(d)}catch(e){return ''}})():''}</span>${netLines(sp3)}${bar}${fa}</button>`;}
+/* Three plain lines, Combos / Singles / Combined net, for Today (strip) and Yesterday (recap card). Only settled money:
+   an open bet is in the "open" count, never in these lines. Drawn at once, no count-up. */
+function netLines(x){if(!x||!(x.combos.n||x.singles.n))return '';
+ const row=(l,v,n,c)=>`<span class="nl${c?' nlc':''}"><span class="nlk">${l}${n!=null?` <small>${n}</small>`:''}</span><b class="${v>0.004?'up':v<-0.004?'down':''}">${lsm(v)}</b></span>`;
+ return `<span class="nls">${row('Combos',x.combos.pl,x.combos.n)}${row('Singles',x.singles.pl,x.singles.n)}${row('Combined net',x.net,null,1)}</span>`;}
 function tdyGo(){hap('selection');S.rv='day';S.rday=null;go('results');}
 
 /* ---- Results: Week / Day, a day strip, and one day at a time ---- */
