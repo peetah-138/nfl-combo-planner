@@ -45,9 +45,9 @@ GAME = {"leg": {"ticker": TK, "t": TK, "sport": "nfl", "state": "live", "phase":
         "fresh": {"now": now, "built": now - 2, "scores": 3, "fast": True}}
 GAMES = {"games": [{"ticker": "KXNBAGAME-26DEC11BOSMIA-BOS", "name": "Celtics", "opp": "Heat", "state": "live", "phase": "on", "chance": .7, "sport": "nba",
                     "sc": {"abbr": "BOS", "opp_abbr": "MIA", "me": 55, "opp": 50, "detail": "Q2 4:00"}}], "fresh": GAME["fresh"]}
-R = lambda i, k, text, ago, t=TK: {"id": i, "kind": k, "text": text, "ts": now - ago, "t": t}
-ROWS = {"all": [R("a", "bought", "Bought IND to win", 30), R("b", "sold", "Sold HOU to win (71% chance then)", 300, HOU), R("c", "cut", "Cut your combo", 4000, "KXMVE-X")],
-        "game": [R("a", "bought", "Bought IND to win", 30), R("d", "resting", "Waiting sell filled on IND to win", 900)]}
+TROW = lambda i, k, text, ago, t=TK: {"id": i, "kind": k, "text": text, "ts": now - ago, "t": t}
+ROWS = {"all": [TROW("a", "bought", "Bought IND to win", 30), TROW("b", "sold", "Sold HOU to win (71% chance then)", 300, HOU), TROW("c", "cut", "Cut your combo", 4000, "KXMVE-X")],
+        "game": [TROW("a", "bought", "Bought IND to win", 30), TROW("d", "resting", "Waiting sell filled on IND to win", 900)]}
 Q = {"ok": True, "q": "0123456789abcdef", "t": TK, "pick": "Colts", "opp": "Texans", "game": "", "sport": "nfl", "kind": "win", "live": True, "ask": .44, "bid": .42,
      "gap": .02, "depth": 500, "fee": .02, "per": .46, "fair": .5, "how": "sportsbooks", "nofair": None, "edge": .04, "ret": .08, "sug": 10, "stake": 5, "n": 11,
      "cost": 5.0, "pays": 11.0, "profit": 6.0, "spent": 0, "budget": 100, "room": 100, "blocked": None, "warn": [], "clears": True, "secs": 20, "arm": 25, "max": 100, "presets": [3, 5, 10]}
@@ -110,7 +110,7 @@ def run_phone(pg, label, vw):
     if pg.evaluate("document.getElementById('tkr').getAttribute('role')") != "region" or not pg.evaluate("document.querySelector('#tkr .tkl').getAttribute('aria-label')"):
         p.append(label + ": strip lacks its region or list label")
     # a new row slides in once, on top
-    ROWS["all"].insert(0, R("n", "sold", "Sold IND to win", 2))
+    ROWS["all"].insert(0, TROW("n", "sold", "Sold IND to win", 2))
     pg.evaluate("tkrLoad(true)")
     if not until(pg, "document.querySelectorAll('#tkr .tk.tin').length===1&&document.querySelector('#tkr .tk').dataset.id==='n'"):
         p.append(label + ": the new row did not enter on top, alone")
@@ -140,7 +140,7 @@ def run_phone(pg, label, vw):
     if pg.evaluate("[...document.querySelectorAll('#sheet .gtkr .tk')].some(e=>e.classList.contains('tin'))"): p.append(label + ": game list animated on its first paint")
     pg.evaluate("S.gameSig=null;drawGame()"); time.sleep(.6)
     if pg.evaluate("document.querySelectorAll('#sheet .gtkr li').length") != 2: p.append(label + ": list lost on a redraw")
-    ROWS["game"].insert(0, R("z", "hedged", "Hedged IND to win", 1))
+    ROWS["game"].insert(0, TROW("z", "hedged", "Hedged IND to win", 1))
     pg.evaluate(f"S.tkr.g['{TK}'].at=0;tkrGameLoad('{TK}')")
     if not until(pg, "document.querySelectorAll('#sheet .gtkr .tk.tin').length===1"): p.append(label + ": the new game row did not enter")
     ROWS["game"].pop(0)
@@ -176,7 +176,7 @@ with sync_playwright() as pw:
     rpg = ctx.new_page(); rpg.on("pageerror", lambda e: errs.append(str(e)))
     setup(rpg)
     rpg.evaluate("S.view='live';tkrLoad(true)"); until(rpg, "document.querySelectorAll('#tkr .tk').length>0")
-    ROWS["all"].insert(0, R("r", "sold", "Sold IND to win", 1))
+    ROWS["all"].insert(0, TROW("r", "sold", "Sold IND to win", 1))
     rpg.evaluate("tkrLoad(true)")
     if until(rpg, "document.querySelectorAll('#tkr .tk.tin').length===1"):
         if rpg.evaluate("getComputedStyle(document.querySelector('#tkr .tk.tin')).animationName") != "none": probs.append("reduced: the row still animates")

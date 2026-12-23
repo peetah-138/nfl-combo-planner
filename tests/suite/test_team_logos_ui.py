@@ -77,6 +77,9 @@ def run(br, scheme):
     check(f"{scheme}: a total gets no logo; a team leg does", p.evaluate("(()=>{const L=%s;return Logo.ofLeg(L[2])===null&&Logo.ofLeg(L[0]).endsWith('/kc.png')})()" % json.dumps(LEGS)))
     # ---- Games cards
     r = p.evaluate(PROBE_CARDS, CARDS); until(p, "document.querySelectorAll('.gc .tlg.ok').length>=2", 8)
+    # the 404 logo (card 2) is only a mark once its image has failed and been removed; the good logos loading first does not mean that
+    # has happened yet, so wait for it (the checks below still assert the same thing, just not before the page has settled)
+    until(p, "(()=>{const t=document.querySelectorAll('#main .gc')[1].querySelector('.tlg');return !!t&&!t.querySelector('img')&&!t.classList.contains('ok')})()", 8)
     r = p.evaluate("""()=>[...document.querySelectorAll('#main .gc')].map(e=>({tlg:[...e.querySelectorAll('.tlg')].map(t=>({ok:t.classList.contains('ok'),img:!!t.querySelector('img'),w:t.getBoundingClientRect().width,h:t.getBoundingClientRect().height,tx:t.querySelector('.tx').textContent,
        lazy:t.querySelector('img')&&t.querySelector('img').loading,wa:t.querySelector('img')&&t.querySelector('img').getAttribute('width'),ha:t.querySelector('img')&&t.querySelector('img').getAttribute('height'),nat:t.querySelector('img')&&t.querySelector('img').naturalWidth}))}))""")
     check(f"{scheme}: a card with both logos shows both on a plate, mark hidden", len(r[0]["tlg"]) == 2 and all(t["ok"] and t["img"] for t in r[0]["tlg"]))

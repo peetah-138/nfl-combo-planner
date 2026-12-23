@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.19.212"
+VERSION = "2026.12.22.213"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -10437,7 +10437,7 @@ def fresh_sell_on():
 def fresh_single_sale(x, side, bid, ask, floor, fails, spring=False):
     """The automatic single sale's price from ONE fresh read of Kalshi's order book (the same `book_depth(max_age=0)` the live entry ladder reads), instead of the
     saved price (`SINGLES_SELL_AGE` old at most) the decision was made on. Returns (bid, ask, skip): the price to send and the ask it has, or skip = a plain reason
-    to send nothing this pass. Off, in an account cooldown (a 429 on this key: no extra read) or when the book cannot be read: (bid, ask, None) = the saved price,
+    to send nothing this pass (on a skip, bid and ask are the fresh book's own, the saved ones when it had no bid, so the skip row can log what was seen). Off, in an account cooldown (a 429 on this key: no extra read) or when the book cannot be read: (bid, ask, None) = the saved price,
     exactly as before. A readable book with no bid, a spread wider than LIVE_SPREAD or a limit whose value after fees is under the sale's own `floor` (the least
     the sale may bring, from single_sell_reason) or, for a spring sale, under what was paid = skip (never a sale under the line the decision used). `fails` earlier
     refusals of this same sale step the limit down `FRESH_SELL['step_c']` each, at most `FRESH_SELL['max_c']`. Never raises."""
@@ -10455,16 +10455,17 @@ def fresh_single_sale(x, side, bid, ask, floor, fails, spring=False):
             return bid, ask, "no bid in the fresh book"
         if fa and round(fa - fb, 4) > LIVE_SPREAD:
             FRESH_SELL_STATS["skipped"] += 1
-            return bid, ask, "the fresh book is too wide"
+            return fb, fa, "the fresh book is too wide"
         step = min(FRESH_SELL["max_c"], FRESH_SELL["step_c"] * max(0, int(fails)))
         price = max(0, int(math.floor(fb * 100 + 1e-6)) - step) / 100.0
         if price <= 0:
             FRESH_SELL_STATS["skipped"] += 1
-            return bid, ask, "no price left to sell at"
+            return fb, fa, "no price left to sell at"
         net = x["n"] * (price - single_fee(price))
-        if net < float(floor or 0) - 1e-9 or (spring and net < float(x.get("cost") or 0) - 1e-9):
+        net_order = x["n"] * (price - single_fee(price, max(1, int(math.floor(float(x["n"]) + 1e-6)))))   # Kalshi's per-order rounded fee, as single_sell_reason's spring cost check uses (never more than a cent or two above the plain fee)
+        if net < float(floor or 0) - 1e-9 or (spring and net_order < float(x.get("cost") or 0) - 1e-9):
             FRESH_SELL_STATS["skipped"] += 1
-            return bid, ask, "the fresh price is under the sale's profit line"
+            return price, fa, "the fresh price is under the sale's profit line"
         return price, fa, None
     except Exception:
         return bid, ask, None
@@ -10571,19 +10572,23 @@ def smart_sell_singles():
         if auto_cap_reached():
             log_decision(dict(rec, result="skipped", why="daily cap reached"))
             continue
-        _saved_bid = bid
+        _saved_bid = bid                              # the backoff bookkeeping keeps ONE price source (the saved bid): a fresh/stepped price there would look like a 2c move and end the wait early
         if fresh_sell_on():                           # (fresh sell) one fresh book read per attempt, priced from it; unreadable = the saved price, as before
             _fs = SELL_FAILS.get(x["t"])
             _fails = _fs["n"] if _fs and _fs.get("key") == (side, whole) else 0
-            _saved_bid = bid                          # the backoff bookkeeping keeps ONE price source (the saved bid): a fresh/stepped price there would look like a 2c move and end the wait early
             bid, ask, _skip = fresh_single_sale(x, side, bid, ask, floor, _fails, spring=bool(rec.get("spring")))
             if _skip:
-                log_decision(dict(rec, result="skipped", why=f"fresh price check: {_skip}"))
+                log_decision(dict(rec, offer=round(x["n"] * bid, 2), ask=ask, result="skipped", why=f"fresh price check: {_skip}"))   # the row shows the fresh price it saw, not the saved one
                 continue                              # the real book is under the sale's line right now: nothing sent, looked at again next pass
             if trading_paused() or hands_off(x["t"]) or manual_selling(x["t"]):
                 continue                              # re-read after the book read: Pause, hands-off and a manual sale still win
             rec.update(offer=round(x["n"] * bid, 2), ask=ask)
-            _sb_block, _sb_why = salebar_blocks(rec)  # the learned sale bar again, on the offer the order is really sent at (it can only be lower than the saved one)
+            if path:
+                rec["net"] = round(x["n"] * (bid - single_fee(bid, x["n"])), 2)   # the logged net follows the price the order is really sent at
+                if more_cap_blocks(rec["offer"]):     # the cap counts the logged (fresh) offer, so re-check it: a dearer fresh price can only add a block, the saved-offer check above stays
+                    log_decision(dict(rec, result="skipped", why="daily cap reached (smart sell more)"))
+                    continue
+            _sb_block, _sb_why = salebar_blocks(rec)  # the learned sale bar again, on the offer the order is really sent at (the fresh offer can be higher or lower than the saved one; the floor and bar re-checks here make the result stricter only)
             if _sb_block:
                 log_decision(dict(rec, result="skipped", why=_sb_why))
                 continue
@@ -21884,6 +21889,13 @@ def maker_pass(games, book_snap, alert=None, log=print):
             break
         oid, status = None, "watching"
         if mode == "on":
+            over = killer_overlap([{"ticker": x["ticker"], "event": x.get("event") or "", "pick": x.get("pick")}])
+            if over:                                   # #374: a game already at the overlap line (or bets unreadable) = no new real order
+                if now - _CAP_LOGGED.get("maker_overlap", 0) > 600:      # said once in a while, not every pass
+                    _CAP_LOGGED["maker_overlap"] = now
+                    log("standing order not posted:", "couldn't check your open bets on this game"
+                        if over.startswith(KILLER_OVERLAP_UNREAD) else "this game is already at the overlap line")
+                continue
             try:
                 oid = _maker_post(x["ticker"], n, price, kick - MAKER["cancel_mins"] * 60)
                 status = "posted"
@@ -64859,6 +64871,8 @@ def ltt_prune(now):
                 or t.get("state") == "unclear" and float(t.get("posted_at") or 0) < now - 30 * 86400]   # unclear ones are kept longer (30 days)
         if gone:
             ltt_mut(lambda s: [s["trades"].pop(k, None) for k in gone])
+        for tid in [k for k in LTT_ST["under"] if (d["trades"].get(k) or {}).get("state") != "held"]:
+            LTT_ST["under"].pop(tid, None)            # (bookkeeping, memory only) a trade closed by reconcile, check or settle never passes through ltt_manage_held again: drop its under-the-line account
     except Exception:
         ltt_err("prune")
 

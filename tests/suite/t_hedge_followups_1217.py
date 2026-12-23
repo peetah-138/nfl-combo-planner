@@ -234,3 +234,50 @@ open(E.SELL_LOG, "w").write(A3 + A3 + A3)
 r = scan(DAY)
 realsave()
 ok("t3: after the early return, the stale count cannot hide the copies (all count today)", r[0] == 9.0)
+
+# ---- review notes (1366): the forced save at the no-damaged-rows branch, and the marks shared across the watcher's engine copies
+# no unstamped row left in the log, a memory file with nothing in it, but leftover marks: the file is still rewritten and the marks clear
+for mark in ("*", "k-left"):
+    fresh([GOOD])
+    open(MEM, "w").write("{ }")                        # an empty map, written in a way a rewrite changes (the rewrite is compact)
+    E._FA_UNSAVED.add(mark)
+    r = scan(DAY)
+    ok("n1: no damaged rows, leftover mark %r: the answer is the stamped hedge only" % mark, r == (10.0, False, True))
+    ok("n1: ...the memory file is rewritten (forced save)", open(MEM).read() == "{}")
+    ok("n1: ...and the marks clear", not E._FA_UNSAVED)
+fresh([GOOD])
+open(MEM, "w").write("{ }")
+ok("n1: no marks and nothing remembered: the file is left alone", scan(DAY)[0] == 10.0 and open(MEM).read() == "{ }")
+# the same forced save, when the write fails: the marks stay
+fresh([GOOD])
+open(MEM, "w").write("{ }")
+E._FA_UNSAVED.add("*")
+nosave()
+r = scan(DAY)
+realsave()
+ok("n1: ...a failed forced save keeps the marks and is not cached long", "*" in E._FA_UNSAVED and r[2] is False)
+
+# share_account_cooldown leaves the watcher's engine copies holding the SAME marks set, and a mark made via one is seen by the other
+import sys as _sys
+_argv = _sys.argv
+_sys.argv = ["combo_watcher.py", "--webapp"]
+_ws = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py"); W = importlib.util.module_from_spec(_ws); _ws.loader.exec_module(W)
+_sys.argv = _argv
+_s2 = importlib.util.spec_from_file_location("E2", "wahome/engine.py"); E2 = importlib.util.module_from_spec(_s2); _s2.loader.exec_module(E2)
+ok("n2: before sharing, the copies hold their own sets", E._FA_UNSAVED is not E2._FA_UNSAVED)
+W._COOL_SHARED.clear()
+first = E._FA_UNSAVED
+W.share_account_cooldown(E)
+W.share_account_cooldown(E2)
+ok("n2: both copies hold the SAME set object, the first copy's", E._FA_UNSAVED is E2._FA_UNSAVED and E2._FA_UNSAVED is first)
+for _ in range(3):
+    W.share_account_cooldown(E2); W.share_account_cooldown(E)
+ok("n2: repeated calls (either order) keep it shared and the same object", E._FA_UNSAVED is E2._FA_UNSAVED and E._FA_UNSAVED is first)
+E._FA_UNSAVED.clear()
+E._FA_UNSAVED.add("via-E")
+ok("n2: a mark made via one copy is seen by the other", "via-E" in E2._FA_UNSAVED)
+E2._FA_UNSAVED.add("via-E2")
+ok("n2: ...in both directions", "via-E2" in E._FA_UNSAVED)
+E2._FA_UNSAVED.clear()
+ok("n2: ...and a clear via one copy clears both", not E._FA_UNSAVED)
+E._FA_UNSAVED.clear()
