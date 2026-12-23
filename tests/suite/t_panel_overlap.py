@@ -220,6 +220,20 @@ def t_add_anyway():
     E.panel_add([A["id"]], "extra", allow=[key])
     ACCT.update(bets=held + [combo([GA + "-EEE"], 2.0)]); E.panel_exec()
     ok("...more landing on the game after the tap: skipped", not BOUGHT and items()[A["id"]]["state"] == "skipped")
+    T = mk(GA + "TOT-AAA", GA + "TOT", now + 9 * 3600)
+    T["legs"][0].update(ticker=GA.replace("GAME", "TOTAL") + "-200", event=GA.replace("GAME", "TOTAL"))
+    T["id"] = "single:total"
+    E.KICKOFF[T["legs"][0]["event"]] = E.KICKOFF[GA]
+    extras([A, T])
+    E.panel_add([A["id"], T["id"]], "extra", allow=[key]); E.panel_exec()
+    ok("...a winner and a total added on that game in one tap: both bought",
+       len(BOUGHT) == 2 and all(c["state"] == "bought" for c in items().values()))
+    extras([A, T])
+    E.panel_add([A["id"], T["id"]], "extra", allow=[key])
+    E._set_items(E._panel_day(), "real", {A["id"]: {"state": "scheduled", "buy_at": now + 999}})
+    ACCT.update(bets=held + [combo([GA + "-EEE"], 2.0)]); E.panel_exec()
+    ok("...one still waiting doesn't make room for something that landed after the tap",
+       not BOUGHT and items()[T["id"]]["state"] == "skipped")
     extras([A])
     ACCT.update(pos_err=RuntimeError("down"))
     r = E.panel_add([A["id"]], "extra", allow=[key])

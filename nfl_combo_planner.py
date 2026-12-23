@@ -27535,6 +27535,16 @@ def killer_exposure(now=None, exclude_panel_id=None):
     return game_exposure(bets=bets, singles=singles, panel_items=items, extra=extra)
 
 
+def _over_allowance(ok, items):
+    """{game: [n, risk]} for one bet's saved Add anyway: what was open at the tap, plus those panel bets waiting at the
+    tap that have since been bought (or are buying, or unclear)."""
+    out = {}
+    for k, (n, risk, ids) in (ok or {}).items():
+        done = [i for i in items if i.get("id") in ids and i.get("state") in ("buying", "bought", "check")]
+        out[k] = [n + len(done), risk + sum(float(i.get("stake") or 0) for i in done)]
+    return out
+
+
 def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, allowed=None):
     """None when a killer deal on these legs may go ahead, else the plain-English reason it's skipped. The switch off
     (Settings › Money "Hold back games I already have bets on") = None with nothing read, as before. On: any game it
@@ -27585,7 +27595,7 @@ def panel_add(ids, view, stakes=None, allow=None):
     and the add happen in one locked step (panel_tx), and added extras leave the extras card at once. stakes: Pete's
     own amounts ({id: dollars}, checked by own_panel_stakes), counted against the same budget room.
     allow (extras only, #374): Pete's Add anyway list from that tap. A bet on one of those games is saved with what was
-    open on it just now (over_ok; one panel bet a game, _busy_hit), so the buy-time overlap check honours the tap but not
+    open on it just now and the panel bets waiting on it (over_ok), so the buy-time overlap check honours the tap but not
     anything that lands later. Full auto never passes it."""
     src = panel_get("extra" if view == "extra" else f"view:{view}")
     if not src:
@@ -27604,7 +27614,7 @@ def panel_add(ids, view, stakes=None, allow=None):
     open_now = {}
     if any(c["id"] in ids and games(c) & allowed for c in src.get("items", [])) and overlap_settings()[0]:
         try:
-            open_now = killer_exposure()                  # read the same way the buy will read it
+            open_now = killer_exposure(exclude_panel_id="")   # as the buy reads it: waiting panel bets not counted
         except Exception as err:
             print(f"panel add overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
             return False, "Couldn't check your open bets on those games. Try again in a minute."
@@ -27641,7 +27651,10 @@ def panel_add(ids, view, stakes=None, allow=None):
                     skipped.append(c["legs"][0]["pick"])
                     continue
             room -= c["stake"]
-            ok = {k: [x["n"], x["risk"]] for k, x in ((k, open_now.get(k) or {"n": 0, "risk": 0.0}) for k in games(c) & allowed)}
+            ok = {}
+            for k in games(c) & allowed:                  # the panel bets on this game waiting now (this tap's too) were
+                x = open_now.get(k) or {"n": 0, "risk": 0.0}      # seen at the tap: they may be bought first
+                ok[k] = [x["n"], x["risk"], [i["id"] for i in cur["items"] if i.get("state") == "scheduled" and k in games(i)]]
             if ok:
                 c["over_ok"] = ok
             g1, f1 = _busy_of([c])
@@ -28337,7 +28350,7 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                 continue
             if mode == "real":                            # #374: a game already at the overlap line (or unreadable) = no buy
                 over = killer_overlap(upd.get("legs") or c["legs"], who="panel bet", exclude_panel_id=c["id"], memo=ov_memo,
-                                      allowed=c.get("over_ok"))
+                                      allowed=_over_allowance(c.get("over_ok"), (panel_get(mode) or {}).get("items") or []))
                 if over and over.startswith(KILLER_OVERLAP_UNREAD):   # nothing placed, nothing wrong with the bet: waits, tried next pass
                     if c.get("hold") != "bets" or not c.get("bets_since"):    # (a buy-time unread sets the hold alone)
                         _set_items(day, mode, {c["id"]: {"hold": "bets", "note": UNREAD_BETS, "bets_since": now}})

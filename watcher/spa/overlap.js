@@ -2,7 +2,7 @@
    number of open bets set in Settings › Money (2 by default), or that share of the panel's sizing base at risk (8%).
    Build, Best bets, Surprise me, Long shots, single games, Buy ideas and the panel's extras show it greyed and last,
    with one "Add anyway" button. That tap is yours alone: the game goes in S.ovAllow, a list kept only in this page
-   (gone on reload, never saved, never read by anything that buys on its own), and the list is fetched again. Each entry
+   (gone on reload; only an extra added to the panel saves it with that bet, for its buy), and the list is fetched again. Each entry
    carries the game's open bets and dollars at risk at the tap (KEY~n~risk), so once the game has more riding than
    that the Mac greys it again (#366). */
 S.ovAllow=S.ovAllow||new Map();
