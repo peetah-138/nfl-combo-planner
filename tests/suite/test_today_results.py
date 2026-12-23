@@ -93,7 +93,7 @@ with sync_playwright() as pw:
     if pg.evaluate("!!document.querySelector('.tdday')"): bad("back to Week")
 
     # 3. Live: the Today strip is at the top, readable, taps through to Results > Day
-    LIVE = {"today": {"pl": 12.34, "n": 3, "won": 2, "cashed": 0, "lost": 1}, "fa_today": {"on": True, "state": "run", "spent": 14.0, "cap": 30.0, "bought": 2, "loss_today": 0, "paused": False}}
+    LIVE = {"today_split": None, "today": {"pl": 12.34, "n": 3, "won": 2, "cashed": 0, "lost": 1}, "fa_today": {"on": True, "state": "run", "spent": 14.0, "cap": 30.0, "bought": 2, "loss_today": 0, "paused": False}}
     pg.evaluate("(x=>{const d=Object.assign({}, S.live||{}, x);S.live=d;S.view='live';})(" + json.dumps(LIVE) + ")")
     html = pg.evaluate("todayStrip(S.live, 4)")
     for want in ("+$12.34", "3</b> settled", "2 won", "1 lost", "4</b> open", "$14", "of $30", "Full auto is running", "2 bought today"):
