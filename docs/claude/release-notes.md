@@ -2,6 +2,151 @@
 
 _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in release" sections folded from docs/changes, newest folds at the top of this file. Includes the shared pool (pool-sharing) client and analysis, recorders and kill switches. Index: `CLAUDE.md`._
 
+### Added in release 2026.12.22.213 (folded from docs/changes)
+
+In plain English: one small cleanup to the money code from release 212 (#1383: tidier bookkeeping for the live entry stop, a second look at the daily cap on a fresh-priced "smart sell more" sale, and the fresh sale's "under what was paid" line now uses Kalshi's per-order rounded fee, so each of these can only skip a sale, never add one), one new money guard (#1391: a standing buy order is no longer posted for a game that is already at the overlap line, or whose open bets cannot be read; stricter only), and a set of read-only reports and test fixes that move no money (CLV scorecard, capped profit line paper report, Smart Buy simulator calibration, combo sanity cap report, hedge scan review notes, flaky test fixes). No new kill switch, and no new automatic money movement beyond the existing gates.
+
+#### Standing buy orders skip a game at the overlap line (#1391, issue #374, MONEY PATH, stricter only)
+
+**Section:** Standing (maker) orders and the overlap line (`killer_overlap`). `maker_pass` now calls `killer_overlap` for each standing order's game before it posts a real order (`mode == "on"`). If the game is already at the overlap line, or the open bets cannot be read (`KILLER_OVERLAP_UNREAD`), no order is posted that pass; a plain line is logged at most once every 10 minutes (`_CAP_LOGGED["maker_overlap"]`). It can only withhold an order, never add, enlarge or reprice one. Tests: `tests/suite/t_maker_overlap.py` (new), plus small updates to `t_killer_overlap.py` and `t_needsharp.py`. Test-only edits to `test_results_stale.py`, `test_team_logos_ui.py` and `test_trade_ticker.py` are the flake fixes below.
+
+#### Post-212 cleanup (#1383, MONEY PATH, stricter only)
+
+Small follow-ups. Nothing here changes what is bought or sold except where marked "stricter".
+
+- **Live entry trade total-time cap (#1378).** `ltt_prune` now also drops the `LTT_ST["under"]` account of any trade that is no longer `held`
+  (closed by `ltt_reconcile`, a `check` resolution or a settlement, none of which pass through `ltt_manage_held` again). Memory only, no
+  state-file write, no trade decision reads it after the trade is gone. `t_ltt_spring.py` section J: the last mutant ("account kept for a
+  position no longer held") now actually runs both functions and must be caught, a new test and mutant cover the prune, and the "brief dip every
+  30 s" test now asserts the exact billed total (10 dips x 5 s = 50 s, no sale) instead of `got is None or got > 60`.
+  Known gap, by design: one gap between two looks is billed up to `stop_step_cap_s` (30 s) so a single quiet stretch can bill up to 30 s while
+  nobody was watching the bid (the cap is 60 s in total, so it takes two such gaps).
+- **Smart sell more, fresh re-price (#1380).** After `fresh_single_sale` re-prices the order, a smart-sell-more sale (path A/B) now (1) logs `net`
+  from the fresh bid (log only) and (2) checks `more_cap_blocks` again on the fresh offer, because the daily cap adds up the logged (fresh)
+  offer. The saved-offer cap check before the read stays, so this can only ADD a block (a dearer fresh price), never loosen the cap.
+  The "fresh price check" skip row now logs the fresh bid, ask and offer it saw (`fresh_single_sale` returns the fresh book's bid/ask on a
+  skip; the saved ones when the book had no bid). The duplicate `_saved_bid = bid` is gone and the stale comment is fixed: the fresh offer
+  can be higher or lower than the saved one; the floor and sale-bar re-checks make the result stricter only.
+- **Fresh sale spring cost line (#1380, N2).** `single_sell_reason`'s spring cost test (`q_spring`) uses Kalshi's per-order rounded fee
+  (`single_fee(bid, whole contracts)`); its profit floor uses the plain fee. `fresh_single_sale` now matches the spring cost test: the
+  "under what was paid" line uses the per-order rounded fee (up to about 1c more fee on a small order, so it can only skip a sale that
+  the plain fee would have let through a cent short of cost). The floor line is unchanged (plain fee, like `single_sell_reason`'s floor).
+  Tests: `t_fresh_sell.py` (B3, B4, D5, D6 and four mutants).
+
+#### CLV scorecard (#1384, measure only)
+
+**Section:** Full auto and autopilot > "Release 147: Buy-timing data" (same `timing_log` data; `tools/timing_report.py` is its sibling).
+
+`tools/clv_scorecard.py` is a read-only report (`--db FILE` opens the history file with `mode=ro`; `--prod` goes through
+`tools/read_prod_logs.py`; `--json` for the numbers). It makes closing-line value the main scorecard: the market's closing
+price minus the price we actually paid, in cents per contract (positive = the market moved our way after we bought). CLV needs
+no result, so it fills in far faster than profit.
+
+Checked first, not duplicated: `tools/timing_report.py` already cuts net dollars, ROI and CLV (against the BUILD price) by
+hours-before bucket and league, flagged under 20 bets. `tools/model_vs_closing_line.py`, `audit_trail_report.py` and the
+calibration tools do not cover entry-price CLV. So the new tool reuses timing_report's league names and read-only plumbing and
+adds what was missing: CLV against the price paid (`timing_log.p_buy` and `close`), the cut by bet type (single / 2-3 legs /
+4+ legs, leg count from the saved panel bets), cheap longshots (paid under 30 cents), live entry vs pregame, entry-age
+buckets, and a plain-English top-5 "what loses and what does not".
+
+Rules: output is counts, rates and cents per contract only (never dollars, balances or identity). Under 30 bets with a
+readable close a group is flagged TOO FEW BETS TO TELL and never ranked; the summary calls a group "loses" or "does not lose"
+only when the 95% band around its average CLV clears zero, otherwise it is "unclear" (counted, not named). Live buys have no
+closing price (it came before them), so they show a count and realised cents per contract only. Real and paper are reported
+apart. Nothing is written, no new table, no engine change, nothing the app calls.
+
+Tests: `tests/suite/t_clv_scorecard.py` (synthetic history file: exact cents, rates, buckets, longshot and net cents per
+contract, too-few flag, verdicts, no dollar sign, bad numbers stay None, read-only).
+
+ROADMAP: none
+
+#### CLV scorecard wording (#1385, measure only)
+
+**Section:** Full auto and autopilot > "Release 147: Buy-timing data" (follow-up to `docs/changes/clv-scorecard.md`).
+
+Fixes to `tools/clv_scorecard.py` output found when it was run on production data. Still read-only, still counts, rates and
+cents per contract only, no engine change, nothing the app calls.
+
+- Wording: a small negative average is no longer "LOSES against the closing line". A group is "clearly behind/ahead of the
+  close" only when the 95% band around its average CLV clears zero and the gap is at least 1 cent; a clear gap under 1 cent is
+  called tiny; inside the band it reads "slightly behind/ahead of the close, can't tell from noise". The 95% band is shown.
+- Too few is now flagged separately: CLV by closes (under 30 bets with a closing price) and net c/ct by settled bets (under 30
+  settled). A group with many settled bets but few closes no longer looks too-few for net.
+- Coverage: each row shows "close %" (pregame bets with a close; live buys never have one). Under 80% the row is flagged
+  "close coverage uneven, CLV may be biased", and ranked lines repeat the warning.
+- Column heads and a footer state that CLV is over bets with a close and net c/ct is over settled bets (different subsets).
+- Unknown league, bet type and timing keep their own "unknown" bucket instead of being dropped or mixed into "other".
+
+Tests: `tests/suite/t_clv_scorecard.py` gained synthetic cases for each point.
+
+ROADMAP: none
+
+#### Hedge scan review notes (#1386, test and doc only)
+
+**Section:** Hedge budget (`docs/claude/in-game-trading.md`, the hedge spend read), follow-up to `hedge-followups-1217` (#1366), whose change file was folded into the release notes.
+
+Non-blocking notes from the money review of #1366. No engine or watcher code changes.
+
+- Known gap, added to the list from #1366: each fail-closed scan episode makes old, already-aged-out damaged rows count one extra day (it only ever over-counts, and only matters if fail-closed scans happen daily).
+- Tests added to `t_hedge_followups_1217.py`: the forced save at the "no unstamped row left in the log" branch of `_fa_hedge_scan_body` (leftover `_FA_UNSAVED` marks plus a memory file: the file is rewritten and the marks clear; a failed write keeps them), and `share_account_cooldown` leaving the watcher's engine copies holding the same `_FA_UNSAVED` set object (repeated calls keep it shared, a mark made via one copy is seen by the other).
+
+ROADMAP: none
+
+#### Capped profit line paper report (#1387, measure only)
+
+`tools/exit_cap_report.py` is a read-only report over the history file (run it on a copy). It joins the existing
+`exit_cap_shadow` rows (recorder shipped earlier, default off) to the `ledger` table and, for each bet, finds the first time the
+capped line would have sold while today's rule held. It compares that paper sale with what the bet really returned (settled or
+really sold), as money back per unit of cost, by league and by how the bet ended. Counts and ratios only; no amounts.
+
+- No engine function changed. No recorder added: it needs only the rows `exit_cap_shadow` already writes.
+- Nothing in the engine reads the new report or the shadow table for a decision; the report opens the file read-only.
+- Paper sales assume a fill at the recorded bid after fees (best case). Bets still open are not scored.
+- `tests/suite/t_exit_cap_report.py` covers exact counts on a fixture, an untouched file, missing file/table, and that the engine
+  never selects from the shadow table.
+
+#### Smart Buy simulator calibration (#1389, measure only)
+
+**Section:** Fair prices and data (Smart Buy preview)
+
+New read-only report `tools/sb_sim_calibration_report.py` (run with `--db ~/combowatch/combo_history.db`). From the price recorder's `price_path` rows
+and each candidate's first `exit_shadow` check it measures, per league, how far the simulator's guesses sit from what Kalshi actually did: the
+pre-game drift (`SB_PRE_VOL`), the share of the gap to our fair that closes before the start (`SB_PRE_CLOSE`), the in-play bid-ask widening
+(`SB_LIVE_WIDEN`) and the score-jump size (`SB_SCORE_UNIT`). A league with too little data says COLLECTING and shows a value borrowed from all
+leagues pooled; the report also lists what data is missing (for example no in-play rows with a score, or too few finished games). Output is counts,
+ratios and percent only, with no dollar figures.
+
+Measure only: the tool opens the history file read-only, adds no recorder and no request, and nothing reads its output. `nfl_combo_planner.py` is
+untouched, so no constant, buy, sale or size changes. Setting new constants (and replaying combos) is the next step, after enough rows show up here.
+Tests: `tests/suite/t_sb_sim_calibration_report.py` (canned paths with known answers, borrowing, read-only open, copied constants equal the
+engine's, mutants).
+
+ROADMAP: none
+
+#### Combo sanity cap report (#1390, measure only)
+
+**Section:** Fair prices and data
+
+New read-only report `tools/combo_suspect_report.py` (run with `--db ~/combowatch/combo_history.db --days 60`). From the `quotes` table it
+puts every combo quote into a share-of-fair band (under 90%, 90-100, 100-110, 110-120, 120-130, 130% and over) and shows, per band: quotes,
+distinct combos (the same combo is asked again and again, so read a band by its distinct count), how many settled, the hit rate against our model
+chance and against the chance the quote implies, the return per unit staked as a ratio, and the shortfall in standard errors. For the 120%+ bands
+it prints a verdict: CAP HELD (the over-fair quotes won less often than our model said by 2+ standard errors, so holding them back was right),
+CAP NOT SUPPORTED (they won as often as the model said), or COLLECTING (under 30 settled quotes on 10 distinct combos). Quotes that allowed a leg
+miss are left out. This is the data check the roadmap asked for before anyone tunes `COMBO_SUSPECT` (1.30).
+
+Measure only: the tool opens the history file read-only, adds no recorder and no request, prints counts, ratios and percent (no dollar figures), and
+nothing reads its output. `nfl_combo_planner.py` is untouched, so `COMBO_SUSPECT` and every buy, sale and size stay as they are; any change to the
+cap stays a later, data-gated decision that needs its own money review.
+Tests: `tests/suite/t_combo_suspect_report.py` (canned quotes with known answers, the verdicts, distinct counting, leg-miss and bad rows dropped,
+read-only open, copied constant equals the engine's, mutants).
+
+ROADMAP: none (the "Combo sanity cap" item in section 2 stays open until the verdict reads CAP HELD or CAP NOT SUPPORTED with real data).
+
+#### Test flake fixes (#1388, test only)
+
+Test-only fixes to `tests/suite/test_results_stale.py`, `test_team_logos_ui.py` and `test_trade_ticker.py`; no product code changed.
+
 ### Added in release 2026.12.19.212 (folded from docs/changes)
 
 In plain English: small review fixes to the per-bet audit trail (it now records the brake that was really applied, matches each sale to the right bet, and pauses when the history size guard is on) (#1376). The live entry trade's stop now also sells once the price has spent 60 seconds in total under the stop line, even if it keeps bouncing back over it (#1378). The hourly health digest keeps up to three short error labels per hour so overnight errors can be diagnosed (#1379, issue #1377). An automatic single-market sale now re-reads the live order book once and prices from it, stepping down a little after a refused try, instead of using an old saved price (#1380). Two new kill switches, `ltt_maxhold_off` and `fresh_sell_off`. Each is false by default, which means the new behaviour is ON; set one to true to turn that behaviour off and go back to the old rules. No new automatic money movement beyond the existing gates; #1378 and #1380 each passed Opus money review.
