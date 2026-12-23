@@ -30,6 +30,7 @@ fine = [q(i, 1.25, "won" if i < 5 else "lost") for i in range(100)]
 sf = R.summarize(fine)[4]
 ok("hit at the model chance: CAP NOT SUPPORTED", near(sf["hit"], 0.05) and sf["verdict"] == "CAP NOT SUPPORTED")
 few = [q(i, 1.35, "lost") for i in range(10)]
+ok("short of the model by less than the bar is INCONCLUSIVE", R.verdict({"lo": 1.3, "settled": 99, "settled_distinct": 99, "z": -1.0, "hit": 0.04, "model": 0.05}) == "INCONCLUSIVE")
 ok("too few settled is COLLECTING", R.summarize(few)[5]["verdict"] == "COLLECTING")
 same = [q(i, 1.35, "lost", legs=[["X", 0.5, 0.5], ["Y", 0.5, 0.5]]) for i in range(100)]
 ok("the same combo asked 100 times is one distinct combo and stays COLLECTING", R.summarize(same)[5]["distinct"] == 1 and R.summarize(same)[5]["verdict"] == "COLLECTING")
@@ -80,7 +81,7 @@ def mutant(old, new):
 
 
 m = mutant("return \"CAP HELD\" if d[\"z\"] <= -SE_BAR else", "return \"CAP HELD\" if d[\"z\"] <= 0 else")
-ok("MUT a verdict that ignores the 2-error bar is caught", m["summarize"](fine)[4]["verdict"] != "CAP NOT SUPPORTED" or m["summarize"](held)[5]["verdict"] != "CAP HELD" or m["verdict"]({"lo": 1.3, "settled": 99, "settled_distinct": 99, "z": -1.0}) == "CAP HELD")
+ok("MUT a verdict that ignores the 2-error bar is caught", m["summarize"](fine)[4]["verdict"] != "CAP NOT SUPPORTED" or m["summarize"](held)[5]["verdict"] != "CAP HELD" or m["verdict"]({"lo": 1.3, "settled": 99, "settled_distinct": 99, "z": -1.0, "hit": 0.04, "model": 0.05}) == "CAP HELD")
 m = mutant("d[\"settled_distinct\"] < MIN_DISTINCT or ", "")
 ok("MUT the distinct-combo floor removed is caught", m["summarize"](same)[5]["verdict"] != "COLLECTING")
 m = mutant("if r.get(\"allowed_leg_misses\"):", "if False:")
