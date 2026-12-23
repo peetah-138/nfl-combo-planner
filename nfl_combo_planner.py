@@ -27147,7 +27147,8 @@ def panel_extras(real=None):
 # once), or overlap_pct% (8 by default) or more of the sizing base riding on it, is greyed in every pick list (Build board, Surprise me,
 # Best bets, Buy ideas, panel extras, long shots) with an "Add anyway" that only Pete's own tap sends (a per-request
 # allow list the page keeps in memory: nothing saved, nothing the panel, killer deals, standing orders or the hedge
-# read). Reads only what's already been read (no lookups); any failure means no guard, never a broken list.
+# read, except that Add anyway on a panel extra is saved with that bet: panel_add). Reads only what's already been read
+# (no lookups); any failure means no guard, never a broken list.
 OVERLAP = {"n": 2, "pct": 8}
 OVERLAP_ALLOW_MAX = 20
 
@@ -27534,14 +27535,15 @@ def killer_exposure(now=None, exclude_panel_id=None):
     return game_exposure(bets=bets, singles=singles, panel_items=items, extra=extra)
 
 
-def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None):
+def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, allowed=None):
     """None when a killer deal on these legs may go ahead, else the plain-English reason it's skipped. The switch off
     (Settings › Money "Hold back games I already have bets on") = None with nothing read, as before. On: any game it
     touches with overlap_n+ open bets, or overlap_pct% of the sizing base at risk, skips it; anything unreadable (the
     account, positions, the history, the balance for the base) skips it too (fails closed).
     `who` names the caller in the console line. `exclude_panel_id`: the panel's own check leaves that one item out of the
     count. `memo`: a dict the caller keeps for one pass; once a read failed in it, the rest of that pass is treated as
-    unreadable without reading again (only ever stricter)."""
+    unreadable without reading again (only ever stricter). `allowed` ({game: [n, risk]}, the panel only): Pete's own Add
+    anyway on this bet; that game passes while its open bets and dollars are no higher than that."""
     try:
         on, n_max, pct = overlap_settings()
     except Exception:
@@ -27561,8 +27563,12 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None):
             memo["unread"] = True
         return KILLER_OVERLAP_UNREAD
     for l in legs or []:
-        x = ex.get(overlap_key(l.get("event") or "", l.get("ticker") or ""))
+        k = overlap_key(l.get("event") or "", l.get("ticker") or "")
+        x = ex.get(k)
         if not x:
+            continue
+        ok = (allowed or {}).get(k)
+        if ok and x["n"] <= ok[0] and x["risk"] <= ok[1] + 0.01:
             continue
         if x["n"] >= n_max or x["risk"] >= base * pct / 100 - 1e-9:
             n = x["n"]
@@ -27572,12 +27578,15 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None):
     return None
 
 
-def panel_add(ids, view, stakes=None):
+def panel_add(ids, view, stakes=None, allow=None):
     """Add bets from one sport's panel (or the new-since-you-approved extras) to today's already-approved panel,
     inside the day's panel budget, skipping any game today's panel already has a bet on. They're bought right away.
     Safe to repeat: a bet already in today's panel (anything but skipped/left out) is never added again, the check
     and the add happen in one locked step (panel_tx), and added extras leave the extras card at once. stakes: Pete's
-    own amounts ({id: dollars}, checked by own_panel_stakes), counted against the same budget room."""
+    own amounts ({id: dollars}, checked by own_panel_stakes), counted against the same budget room.
+    allow (extras only, #374): Pete's Add anyway list from that tap. A bet on one of those games is saved with what was
+    open on it just now (over_ok; one panel bet a game, _busy_hit), so the buy-time overlap check honours the tap but not
+    anything that lands later. Full auto never passes it."""
     src = panel_get("extra" if view == "extra" else f"view:{view}")
     if not src:
         return False, "Those picks are gone. Pull to refresh."
@@ -27590,6 +27599,15 @@ def panel_add(ids, view, stakes=None):
         return False, why
     ids = set(ids or [])
     msg = {}
+    games = lambda c: {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []}
+    allowed = overlap_allow(allow) if view == "extra" else set()
+    open_now = {}
+    if any(c["id"] in ids and games(c) & allowed for c in src.get("items", [])) and overlap_settings()[0]:
+        try:
+            open_now = killer_exposure()                  # read the same way the buy will read it
+        except Exception as err:
+            print(f"panel add overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
+            return False, "Couldn't check your open bets on those games. Try again in a minute."
 
     def fn(cur, st):
         if st != "approved" or not cur:
@@ -27603,10 +27621,11 @@ def panel_add(ids, view, stakes=None):
             old = _item(cur, c["id"])
             if c["id"] not in ids or (old and old.get("state") in PANEL_TRIED):
                 continue
-            if old and old.get("overlap"):                # #374: skipped at the overlap line earlier today
+            if old and old.get("overlap") and not games(c) & allowed:   # #374: skipped at the line earlier, no new tap
                 skipped.append(c["legs"][0]["pick"])
                 continue
             c = _own_apply(dict(c), own.get(c["id"]))
+            c.pop("over_ok", None)
             if not _start_ok(c, time.time(), 5 * 60):
                 skipped.append(c["legs"][0]["pick"])
                 continue
@@ -27622,6 +27641,9 @@ def panel_add(ids, view, stakes=None):
                     skipped.append(c["legs"][0]["pick"])
                     continue
             room -= c["stake"]
+            ok = {k: [x["n"], x["risk"]] for k, x in ((k, open_now.get(k) or {"n": 0, "risk": 0.0}) for k in games(c) & allowed)}
+            if ok:
+                c["over_ok"] = ok
             g1, f1 = _busy_of([c])
             used |= g1
             used_f |= f1
@@ -28314,7 +28336,8 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                 _set_items(day, mode, {c["id"]: upd})
                 continue
             if mode == "real":                            # #374: a game already at the overlap line (or unreadable) = no buy
-                over = killer_overlap(upd.get("legs") or c["legs"], who="panel bet", exclude_panel_id=c["id"], memo=ov_memo)
+                over = killer_overlap(upd.get("legs") or c["legs"], who="panel bet", exclude_panel_id=c["id"], memo=ov_memo,
+                                      allowed=c.get("over_ok"))
                 if over and over.startswith(KILLER_OVERLAP_UNREAD):   # nothing placed, nothing wrong with the bet: waits, tried next pass
                     if c.get("hold") != "bets" or not c.get("bets_since"):    # (a buy-time unread sets the hold alone)
                         _set_items(day, mode, {c["id"]: {"hold": "bets", "note": UNREAD_BETS, "bets_since": now}})

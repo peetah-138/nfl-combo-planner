@@ -5603,7 +5603,7 @@ def webapp_main():
                         return {"ok": False, "msg": "Couldn't check your open bets on those games. Try again in a minute."}
                     if left and not ids:
                         return {"ok": False, "msg": "You already have enough on those games. Tap Add anyway on one first."}
-                ok, msg = A.panel_add(ids, d.get("view") or "", stakes=d.get("stakes"))
+                ok, msg = A.panel_add(ids, d.get("view") or "", stakes=d.get("stakes"), allow=d.get("allow"))
                 if left:
                     msg = f"{msg} Left out {len(left)} on games you already have enough on."
                 return {"ok": ok, "msg": msg}

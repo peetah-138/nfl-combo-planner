@@ -199,6 +199,34 @@ def t_long_unread():
        "couldn't be checked" in items()[A["id"]]["note"] and any("couldn't be checked" in x for x in out) and not BOUGHT)
 
 
-for n, f in (("stays_out", t_stays_out), ("siblings", t_siblings), ("long_unread", t_long_unread), ("at_line", t_at_line), ("pct_line", t_pct_line), ("unreadable", t_unreadable),
+def t_add_anyway():
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    held = [combo([GA + "-CCC"], 4.0), combo([GA + "-DDD"], 3.0)]
+    key = E.overlap_key(GA)
+
+    def extras(cands):
+        setup([])
+        E.PANEL_POOL["nba"] = (time.time(), cands)
+        ACCT.update(bets=list(held))
+        E.panel_save_draft(dict(E.panel_get("real"), items=[dict(c, stake=5.0) for c in cands]), "extra")
+
+    extras([A])
+    E.panel_add([A["id"]], "extra", allow=[key]); E.panel_exec()
+    ok("Add anyway on an extra: bought on a game at the line", len(BOUGHT) == 1 and items()[A["id"]]["state"] == "bought")
+    extras([A])
+    E.panel_add([A["id"]], "extra"); E.panel_exec()
+    ok("...without the tap it is skipped", not BOUGHT and items()[A["id"]]["state"] == "skipped")
+    extras([A])
+    E.panel_add([A["id"]], "extra", allow=[key])
+    ACCT.update(bets=held + [combo([GA + "-EEE"], 2.0)]); E.panel_exec()
+    ok("...more landing on the game after the tap: skipped", not BOUGHT and items()[A["id"]]["state"] == "skipped")
+    extras([A])
+    ACCT.update(pos_err=RuntimeError("down"))
+    r = E.panel_add([A["id"]], "extra", allow=[key])
+    ok("...bets unreadable at the tap: nothing added, and it says so", r[0] is False and "open bets" in r[1] and A["id"] not in items())
+    ACCT.update(pos_err=None)
+
+
+for n, f in (("add_anyway", t_add_anyway), ("stays_out", t_stays_out), ("siblings", t_siblings), ("long_unread", t_long_unread), ("at_line", t_at_line), ("pct_line", t_pct_line), ("unreadable", t_unreadable),
              ("one_read", t_one_failed_read_per_pass), ("unchanged", t_unchanged)):
     safe(n, f)
