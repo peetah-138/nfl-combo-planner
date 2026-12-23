@@ -27507,7 +27507,7 @@ def _positions_read():
     return pos
 
 
-def killer_exposure(now=None, exclude_panel_id=None):
+def killer_exposure(now=None, exclude_panel_id=None, held=None):
     """game_exposure for a killer deal, every source read strictly (raises when any can't be read): Kalshi's combos
     (cap_bets: fresh, or the last good read ≤ CAP_READ_AGE), every single/spread/total position (read now), today's
     panel, the standing orders out there (mode on, posted), and killer deals bought (or 'check', or still 'buying')
@@ -27526,22 +27526,34 @@ def killer_exposure(now=None, exclude_panel_id=None):
     rows = store_rows_strict("select body from panel where day=? and mode='real'", (_panel_day(),))
     items = ((json.loads(rows[0]["body"]) or {}).get("items") or []) if rows else []
     if exclude_panel_id is not None:
-        items = [c for c in items if c.get("id") != exclude_panel_id and c.get("state") != "scheduled"]
+        items = [dict(c, stake=_panel_cost(c)) for c in items
+                 if c.get("id") != exclude_panel_id and c.get("state") != "scheduled"]
     extra = [(json.loads(r["legs"]), r["stake"]) for r in
              store_rows_strict("select legs, stake from killer where mode='on' and status in ('bought', 'check', "
                                "'buying') and outcome is null and ts >= ?", (now - 86400,))]
     extra += [([r["ticker"]], (r["price"] or 0) * (r["n"] or 0)) for r in
               store_rows_strict("select ticker, price, n from maker where mode='on' and status='posted'")]
+    if held is not None:                                  # the tickers already counted outside the panel
+        held.update(x["t"] for x in singles)
+        held.update(ts[0] for ts, _ in extra if len(ts) == 1)
     return game_exposure(bets=bets, singles=singles, panel_items=items, extra=extra)
+
+
+def _panel_cost(c):
+    """What a panel bet put at risk: the filled contracts at their price once bought, else its planned stake (a buy can
+    fill only partly)."""
+    if c.get("state") == "bought" and c.get("filled") and c.get("paid"):
+        return float(c["filled"]) * float(c["paid"])
+    return float(c.get("stake") or 0)
 
 
 def _over_allowance(ok, items):
     """{game: [n, risk]} for one bet's saved Add anyway: what was open at the tap, plus those panel bets waiting at the
-    tap that have since been bought (or are buying, or unclear)."""
+    tap that have since been bought (or are buying, or unclear), at what they really cost when that is known."""
     out = {}
     for k, (n, risk, ids) in (ok or {}).items():
         done = [i for i in items if i.get("id") in ids and i.get("state") in ("buying", "bought", "check")]
-        out[k] = [n + len(done), risk + sum(float(i.get("stake") or 0) for i in done)]
+        out[k] = [n + len(done), risk + sum(_panel_cost(i) for i in done)]
     return out
 
 
@@ -27611,10 +27623,10 @@ def panel_add(ids, view, stakes=None, allow=None):
     msg = {}
     games = lambda c: {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []}
     allowed = overlap_allow(allow) if view == "extra" else set()
-    open_now = {}
+    open_now, held = {}, set()
     if any(c["id"] in ids and games(c) & allowed for c in src.get("items", [])) and overlap_settings()[0]:
         try:
-            open_now = killer_exposure(exclude_panel_id="")   # as the buy reads it: waiting panel bets not counted
+            open_now = killer_exposure(exclude_panel_id="", held=held)   # as the buy reads it: waiting panel bets not counted
         except Exception as err:
             print(f"panel add overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
             return False, "Couldn't check your open bets on those games. Try again in a minute."
@@ -27627,6 +27639,7 @@ def panel_add(ids, view, stakes=None, allow=None):
         used, used_f = _busy_of(active)
         room = float(cur.get("budget") or CFG.get("panel_budget", PANEL["budget"])) - sum(c["stake"] for c in active)
         added, skipped = [], []
+        mid_buy = set().union(*[games(i) for i in cur["items"] if i.get("state") == "buying"], set())
         for c in src["items"]:
             old = _item(cur, c["id"])
             if c["id"] not in ids or (old and old.get("state") in PANEL_TRIED):
@@ -27636,6 +27649,9 @@ def panel_add(ids, view, stakes=None, allow=None):
                 continue
             c = _own_apply(dict(c), own.get(c["id"]))
             c.pop("over_ok", None)
+            if games(c) & allowed & mid_buy:              # an order on that game is out right now: what's open isn't settled
+                skipped.append(c["legs"][0]["pick"])
+                continue
             if not _start_ok(c, time.time(), 5 * 60):
                 skipped.append(c["legs"][0]["pick"])
                 continue
@@ -27651,10 +27667,7 @@ def panel_add(ids, view, stakes=None, allow=None):
                     skipped.append(c["legs"][0]["pick"])
                     continue
             room -= c["stake"]
-            ok = {}
-            for k in games(c) & allowed:                  # the panel bets on this game waiting now (this tap's too) were
-                x = open_now.get(k) or {"n": 0, "risk": 0.0}      # seen at the tap: they may be bought first
-                ok[k] = [x["n"], x["risk"], [i["id"] for i in cur["items"] if i.get("state") == "scheduled" and k in games(i)]]
+            ok = {k: [x["n"], x["risk"], []] for k, x in ((k, open_now.get(k) or {"n": 0, "risk": 0.0}) for k in games(c) & allowed)}
             if ok:
                 c["over_ok"] = ok
             g1, f1 = _busy_of([c])
@@ -27666,6 +27679,11 @@ def panel_add(ids, view, stakes=None, allow=None):
                                      origin="extra" if view == "extra" else "added"))   # for the profit scoreboard
             added.append(c["legs"][0]["pick"])
         msg["added"], msg["skipped"] = added, skipped
+        waiting = [i for i in cur["items"] if i.get("state") == "scheduled"]
+        for i in waiting:                                 # panel bets waiting together on a game (this tap's too) were seen
+            for k, v in (i.get("over_ok") or {}).items():         # at the tap: whichever is bought first, the other still goes
+                v[2] = sorted(set(v[2]) | {o["id"] for o in waiting if o["id"] != i["id"] and k in games(o)
+                                           and not (len(o.get("legs") or []) == 1 and o["legs"][0].get("ticker") in held)})
         msg["in"] = {c["id"] for c in cur["items"] if c["id"] in ids and c.get("state") in PANEL_TRIED}
         msg["dupe"] = sum(1 for c in cur["items"] if c["id"] in ids and c.get("state") in PANEL_LIVE) - len(added)
         msg["failed"] = [c["legs"][0]["pick"] for c in cur["items"] if c["id"] in ids and c.get("state") == "failed"]
