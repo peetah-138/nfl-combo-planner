@@ -33,6 +33,9 @@ def section(name, fn):
 
 
 def reset(off=None):
+    # the engine's background writer may be mid-way through the last test's queued rows; let it finish before the table is
+    # dropped, or it can write a stale row into the fresh table (a duplicate row, seen once in CI)
+    E.mom_flush()
     for k, v in REAL.items():
         setattr(E, k, v)
     E.STORE["db"].execute("drop table if exists combo_post"); E.STORE["db"].commit()
