@@ -81,3 +81,9 @@ src = open(os.path.join(REPO, "nfl_combo_planner.py")).read()
 reads = [m for m in re.findall(r"select[^\"']*\bfrom\s+exit_cap_shadow", src, re.I) if "rowid" not in m and "count(*)" not in m]
 ok("engine never selects from exit_cap_shadow (only prune subqueries)", not reads, reads)
 ok("the report only opens the file read-only", "mode=ro" in open(os.path.join(REPO, "tools", "exit_cap_report.py")).read())
+
+# (#1404) the read-only URI is built with pathlib's as_uri: a folder name with a space, # or ? still opens
+odd = os.path.join(tempfile.mkdtemp(), "a b#c?d"); os.makedirs(odd)
+import shutil; shutil.copy(db, os.path.join(odd, "h.db"))
+ok("a path with a space, # and ? opens read-only", R.load(os.path.join(odd, "h.db"))[2] is None)
+ok("the report builds its URI with as_uri", "as_uri()" in open(os.path.join(REPO, "tools", "exit_cap_report.py")).read())

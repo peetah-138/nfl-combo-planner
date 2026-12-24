@@ -85,6 +85,20 @@ def _key(r):
         return "row%s" % r.get("ts")
 
 
+def _z_distinct(s):
+    """Shortfall in standard errors with each DISTINCT combo counted once (#1404): the quotes of one combo are one
+    observation (its model chance and its result averaged), not independent ones, which would overstate the significance."""
+    by = {}
+    for r in s:
+        by.setdefault(_key(r), []).append(r)
+    ps, hits = [], []
+    for g in by.values():
+        ps.append(sum(min(r["stake"] / r["fair"], 1.0) for r in g) / len(g))
+        hits.append(sum(1 for r in g if r["outcome"] == "won") / len(g))
+    se = math.sqrt(sum(p * (1 - p) for p in ps)) / len(ps)
+    return (sum(hits) / len(hits) - sum(ps) / len(ps)) / se if se > 0 else None
+
+
 def summarize(rows):
     """One dict per band: counts, hit rate, model and quote chances, return ratio, shortfall in standard errors."""
     res = []
@@ -100,8 +114,7 @@ def summarize(rows):
             d["model"] = sum(ps) / len(s)
             d["quote"] = sum(min(r["stake"] / r["pays"], 1.0) for r in s) / len(s)
             d["ret"] = sum(r["pays"] for r in s if r["outcome"] == "won") / sum(r["stake"] for r in s)
-            se = math.sqrt(sum(p * (1 - p) for p in ps)) / len(s)
-            d["z"] = (d["hit"] - d["model"]) / se if se > 0 else None
+            d["z"] = _z_distinct(s)
         d["verdict"] = verdict(d)
         res.append(d)
     return res

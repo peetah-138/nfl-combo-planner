@@ -26,6 +26,7 @@ import importlib.util
 import json
 import math
 import os
+import pathlib
 import sqlite3
 import subprocess
 import sys
@@ -249,7 +250,7 @@ def _query(con, sql):
 
 
 def from_db(path):
-    con = sqlite3.connect(f"file:{os.path.expanduser(path)}?mode=ro", uri=True)
+    con = sqlite3.connect(pathlib.Path(os.path.expanduser(path)).absolute().as_uri() + "?mode=ro", uri=True)
     try:
         timing = _query(con, TIMING_SQL)
         try:

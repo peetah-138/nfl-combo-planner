@@ -117,3 +117,10 @@ ok("unknown bet type bucket", unk["bet type"]["?"]["n"] == 1 and CS._name("bet t
 ok("unknown timing bucket, shown in render", unk["entry age"][None]["n"] == 1 and "Unknown timing" in CS.render(CS.build(
    [{"key": "k1", "mode": "real", "bucket": "weird", "p_buy": 0.5}], [])))
 ok("unknown league shown in render", "unknown" in CS.render(CS.build([{"key": "k1", "mode": "real", "p_buy": 0.5}], [])))
+
+# (#1404) pathlib as_uri: a folder name with a space, # or ? still opens read-only
+import shutil
+odd = os.path.join(tempfile.mkdtemp(), "a b#c?d"); os.makedirs(odd)
+shutil.copy(DB, os.path.join(odd, "h.db"))
+ok("a path with a space, # and ? opens read-only", CS.from_db(os.path.join(odd, "h.db")) is not None)
+ok("the scorecard builds its URI with as_uri", "as_uri()" in open(os.path.join(REPO, "tools", "clv_scorecard.py")).read())
