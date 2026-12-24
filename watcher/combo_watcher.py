@@ -7282,8 +7282,10 @@ def heartbeat_note(last_wall, now_wall, last_told, every=HEARTBEAT_EVERY, tell=H
     return None
 
 
-def heartbeat_loop():
-    """(#1165) Logs the sleep-gap and the periodic "still here" line. Writes only the log; it never raises and moves no money."""
+def heartbeat_loop(tell_phone=None):
+    """(#1165) Logs the sleep-gap and the periodic "still here" line. Writes only the log; it never raises and moves no money.
+    `tell_phone` (optional) gets the sleep-gap line only, so the phone hears on wake that the Mac was away (an after-the-fact
+    alert through the existing push; it cannot warn while the Mac is asleep, that is tools/check_air_reachable.py's job)."""
     last, told = time.time(), 0.0
     while True:
         time.sleep(HEARTBEAT_EVERY)
@@ -7293,6 +7295,11 @@ def heartbeat_loop():
             if msg:
                 told = now
                 log(msg)
+                if tell_phone and "asleep or paused" in msg:
+                    try:
+                        tell_phone(msg.replace("heartbeat: ", "", 1).split(" (")[0])
+                    except Exception:
+                        pass
             last = now
         except Exception:
             pass
@@ -7802,7 +7809,8 @@ def main():
         threading.Thread(target=promote_loop, args=(E, conf, notifier), daemon=True, name="promote").start()
     if not backup:
         E.ff_start()    # (#1215) the fast feed lane: hot games' scores and order books, one shared read each, with a budget (idle when nothing is hot or the switch is off)
-    threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
+    threading.Thread(target=heartbeat_loop, args=(lambda m: push(conf, m, title="Mac was away", priority="low", web=False),),
+                     daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
     threading.Thread(target=update_loop, args=(E, conf), daemon=True, name="updates").start()
     log("watcher", WATCHER_VERSION, "engine", E.VERSION, "started")
     push(conf, f"Watcher started (planner {E.VERSION}). It's keeping an eye on your combos.", priority="low", web=False)
