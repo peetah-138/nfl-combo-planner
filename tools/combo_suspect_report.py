@@ -13,7 +13,7 @@ From the `quotes` table (one row per combo quote Kalshi gave; `pct` = quote over
   hit rate       won / settled, against our model chance (stake / fair) and the chance the quote itself implies (stake / pays);
   return ratio   what the settled quotes would have paid back per unit staked had every one been taken (a ratio, 1.00 = break even);
   verdict        for the 120% and over bands only: CAP HELD (hit rate below our model chance by 2+ standard errors, so the quotes
-                 really were a wrong chance), CAP NOT SUPPORTED (hit rate at or above the model chance), or COLLECTING (too few settled).
+                 really were a wrong chance), CAP NOT SUPPORTED (hit rate at or above the model chance), INCONCLUSIVE (below it, by less than the bar), or COLLECTING (too few settled).
 Quotes repeat (the same combo is asked again), so the distinct-combo count is shown next to every band: read a band by its distinct count.
 The current COMBO_SUSPECT below is a copy, kept equal to the engine's by a test; it is shown only to compare with, never fed back.
 
@@ -85,6 +85,20 @@ def _key(r):
         return "row%s" % r.get("ts")
 
 
+def _z_distinct(s):
+    """Shortfall in standard errors with each DISTINCT combo counted once (#1404): the quotes of one combo are one
+    observation (its model chance and its result averaged), not independent ones, which would overstate the significance."""
+    by = {}
+    for r in s:
+        by.setdefault(_key(r), []).append(r)
+    ps, hits = [], []
+    for g in by.values():
+        ps.append(sum(min(r["stake"] / r["fair"], 1.0) for r in g) / len(g))
+        hits.append(sum(1 for r in g if r["outcome"] == "won") / len(g))
+    se = math.sqrt(sum(p * (1 - p) for p in ps)) / len(ps)
+    return (sum(hits) / len(hits) - sum(ps) / len(ps)) / se if se > 0 else None
+
+
 def summarize(rows):
     """One dict per band: counts, hit rate, model and quote chances, return ratio, shortfall in standard errors."""
     res = []
@@ -100,8 +114,7 @@ def summarize(rows):
             d["model"] = sum(ps) / len(s)
             d["quote"] = sum(min(r["stake"] / r["pays"], 1.0) for r in s) / len(s)
             d["ret"] = sum(r["pays"] for r in s if r["outcome"] == "won") / sum(r["stake"] for r in s)
-            se = math.sqrt(sum(p * (1 - p) for p in ps)) / len(s)
-            d["z"] = (d["hit"] - d["model"]) / se if se > 0 else None
+            d["z"] = _z_distinct(s)
         d["verdict"] = verdict(d)
         res.append(d)
     return res
@@ -112,7 +125,8 @@ def verdict(d):
         return ""
     if d["settled"] < MIN_SETTLED or d["settled_distinct"] < MIN_DISTINCT or d["z"] is None:
         return "COLLECTING"
-    return "CAP HELD" if d["z"] <= -SE_BAR else "CAP NOT SUPPORTED"
+    short = d["hit"] < d["model"] - 1e-9                                               # short of the model, by less than the bar
+    return "CAP HELD" if d["z"] <= -SE_BAR else "INCONCLUSIVE" if short else "CAP NOT SUPPORTED"
 
 
 def _p(x, nd=0):
@@ -146,7 +160,7 @@ def render(rows, days=60):
                 round(100 * d["lo"]), MIN_SETTLED, MIN_DISTINCT, d["settled"], d["settled_distinct"]))
     lines.append("Data missing: " + ("; ".join(missing) if missing else "nothing; the verdicts above stand"))
     lines.append("hit = won over settled; model = our chance (stake over fair); quote = the chance the quote implies (stake over pays); return = paid back per unit staked.")
-    lines.append("CAP HELD means the over-fair quotes won less often than our model said, so holding them back was right; CAP NOT SUPPORTED means they won as often as the model said. This tool never changes COMBO_SUSPECT.")
+    lines.append("CAP HELD means the over-fair quotes won less often than our model said, so holding them back was right; CAP NOT SUPPORTED means they won as often as the model said; INCONCLUSIVE means short of it, but not by enough to tell. This tool never changes COMBO_SUSPECT.")
     held = [d for d in sm if d["lo"] >= VERDICT_FROM]
     lines.append("RESULT combo_suspect quotes=%d settled=%d over120=%d over130=%d verdicts=%s" % (
         total, sum(d["settled"] for d in sm), over20, over30,

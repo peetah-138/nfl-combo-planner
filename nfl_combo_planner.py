@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.22.213"
+VERSION = "2026.12.23.214"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -8036,6 +8036,9 @@ def recap(day=None):
         b["what"] = b["what"].strip()
     out["singles"] = sum(1 for b in out["bets"] if b.get("kind") != "combo")   # how many rows are single-game bets (the card says so)
     out["pl"] = round(sum(b["pl"] for b in out["bets"]), 2)
+    _cb = [b for b in out["bets"] if b.get("kind") == "combo"]
+    _sb = [b for b in out["bets"] if b.get("kind") != "combo"]
+    out["split"] = split_net(sum(b["pl"] for b in _cb), len(_cb), sum(b["pl"] for b in _sb), len(_sb))   # display only: the same bets as `pl`, printed as Combos / Singles / Combined
     out["won"] = sum(1 for b in out["bets"] if b["pl"] > 0)
     out["lost"] = sum(1 for b in out["bets"] if b["pl"] < 0)                    # a break-even bet is neither up nor down
     if out["bets"]:
@@ -9236,6 +9239,37 @@ def day_money(mine):
         lost += st == "lost"
     return {"back": round(back, 2), "cost": round(cost, 2), "pl": round(back - cost, 2),
             "won": won, "cashed": cashed, "lost": lost}
+
+
+def split_net(combo_pl, combo_n, single_pl, single_n):
+    """Display only (issue: Live net shows combos only): the three lines Live and the Yesterday card print, Combos,
+    Singles and the Combined net. The combined figure is the sum of the two ROUNDED lines, so the lines always add up
+    on screen. Never read by an order, a size or a gate."""
+    c, s = round(combo_pl or 0.0, 2), round(single_pl or 0.0, 2)
+    return {"combos": {"pl": c, "n": int(combo_n or 0)}, "singles": {"pl": s, "n": int(single_n or 0)}, "net": round(c + s, 2)}
+
+
+def single_day_money(day=None):
+    """Display only: what FINISHED single-game bets (won, lost or sold early) made on one Pacific day (default today), from
+    the ledger, which is written from Kalshi's own fills and settlements. Combos are skipped (day_money has them) and so
+    are open bets and rows with no close time, so a bet still riding is never counted as money made. Never raises:
+    a broken ledger reads as no singles. Returns {pl, n}."""
+    day = day or dt.datetime.now(PACIFIC).date().isoformat()
+    pl, n = 0.0, 0
+    if not STORE.get("db"):
+        return {"pl": 0.0, "n": 0}
+    try:
+        for r in _ledger_rows():
+            if r.get("kind") == "combo" or is_combo(r.get("ticker") or "") or r.get("status") not in ("won", "lost", "sold") or not r.get("closed"):
+                continue
+            if dt.datetime.fromtimestamp(r["closed"], PACIFIC).date().isoformat() != day:
+                continue
+            pl += round(r.get("back") or 0.0, 2) - (r.get("cost") or 0.0)
+            n += 1
+    except Exception as err:
+        console_note(f"today singles: {type(err).__name__}")
+        return {"pl": 0.0, "n": 0}
+    return {"pl": round(pl, 2), "n": n}
 
 
 # ---- bets you placed on Kalshi yourself vs. ones the app bought ----
@@ -10465,7 +10499,8 @@ def fresh_single_sale(x, side, bid, ask, floor, fails, spring=False):
         net_order = x["n"] * (price - single_fee(price, max(1, int(math.floor(float(x["n"]) + 1e-6)))))   # Kalshi's per-order rounded fee, as single_sell_reason's spring cost check uses (never more than a cent or two above the plain fee)
         if net < float(floor or 0) - 1e-9 or (spring and net_order < float(x.get("cost") or 0) - 1e-9):
             FRESH_SELL_STATS["skipped"] += 1
-            return price, fa, "the fresh price is under the sale's profit line"
+            return price, fa, ("the fresh price is under what was paid" if net >= float(floor or 0) - 1e-9
+                           else "the fresh price is under the sale's profit line")
         return price, fa, None
     except Exception:
         return bid, ask, None
@@ -11048,7 +11083,9 @@ def live_view(mine, views, plan, chance_one, balance):
     week_pl = sum((a["back"] if a["status"] == "cashed" else a["pays"] if a["status"] == "won" else 0) - a["cost"]
                   for a in settled)
     today = day_money(MINE.get("acct") or mine)
-    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "fa_today": fa_today_view(), "singles": singles, "singles_ok": singles_ok,
+    _sd = single_day_money()
+    today_split = split_net(today["pl"], today["won"] + today["cashed"] + today["lost"], _sd["pl"], _sd["n"])   # display only: `today` (combos) is left as it was
+    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "today_split": today_split, "fa_today": fa_today_view(), "singles": singles, "singles_ok": singles_ok,
             "auto_sell": bool(CFG.get("auto_sell")),
             "riding": sum(1 for v in views if v["group"] == "pending"),
             "staked": round(sum(v["cost"] for v in views if v["group"] == "pending"), 2),
@@ -21713,12 +21750,41 @@ def maker_open(mode=None):
     return store_rows(q + (" and mode=?" if mode else ""), (mode,) if mode else ())
 
 
+def _is_404(e):
+    """A structured 404 only: .status == 404 (KalshiRefused), or a hub-relayed plain error ending in "(404)". Never matches loose text."""
+    if e is None:
+        return False
+    if getattr(e, "status", None) == 404 and isinstance(e, RuntimeError):
+        return True
+    return type(e) is RuntimeError and re.search(r"\(404\)\s*$", str(e)) is not None
+
+
+def _maker_gone(order_id, err=None, n=1):
+    """(gone, filled): gone is True only when Kalshi says the order is no longer resting (canceled, executed, expired) or
+    answers a structured 404; anything else, or an unreadable answer, is (False, 0): treated as still live, fails closed."""
+    try:
+        st, filled = _maker_status(order_id)
+    except Exception as err2:
+        return (_is_404(err2) or _is_404(err)), 0
+    if st == "executed":
+        return True, filled or float(n or 1)                   # executed means it filled, even if the count is missing
+    if st in ("canceled", "cancelled", "expired"):
+        return True, filled
+    return False, 0
+
+
 def maker_cancel(row, why, log=print):
     if row["mode"] == "on" and row.get("order_id"):
         try:
             kalshi_send("DELETE", f"/portfolio/orders/{row['order_id']}", params={"market_ticker": row["ticker"]})
         except Exception as err:
             log("standing order cancel failed:", err)
+            gone, got = _maker_gone(row["order_id"], err, row.get("n"))
+            if not gone:                                       # #1404: still out there (or can't tell): it stays 'posted', counted
+                return False                                   # everywhere, and the cancel is tried again next pass
+            if got and got > (row.get("filled") or 0):         # it filled before we got to it: keep that fill
+                store_x("update maker set filled=? where rowid=?", (got, row["rowid"]))
+                row = dict(row, filled=got)
     store_x("update maker set status=?, why=?, updated=? where rowid=?",    # a part-filled order keeps its fill
             ("filled" if (row.get("filled") or 0) > 0 else "cancelled", why, time.time(), row["rowid"]))
 
@@ -21794,6 +21860,7 @@ def maker_pass(games, book_snap, alert=None, log=print):
         mode = "watch"                                 # Pause, read live (not the settings file): real ones are cancelled
     now, did = time.time(), []
     sides = {x["ticker"]: x for sd in games.values() for x in sd}
+    ov_memo = {}                                       # #374/#1404: one failed read of open bets ends the reads for this whole pass
     for row in maker_open():                           # switched modes: what the old mode left out there goes
         if (row["mode"] == "on") != (mode == "on") or mode == "off":
             maker_cancel(row, f"switched to {mode}", log)
@@ -21837,6 +21904,16 @@ def maker_pass(games, book_snap, alert=None, log=print):
             maker_cancel(row, f"fair moved {row['fair']:.0%} → {fair_now:.0%}", log)   # re-posted below
         elif not sharp_backed(book_snap, x["pick"], fair_now):
             maker_cancel(row, "no odds-service line behind the price any more (free lines alone)", log)   # #344
+        elif row["mode"] == "on" and row.get("status") == "posted":
+            over = killer_overlap([{"ticker": x["ticker"], "event": x.get("event") or "", "pick": x.get("pick")}],
+                                  who="standing order", memo=ov_memo, exclude_maker=row["ticker"])
+            if over:                                   # #1404: its game reached the overlap line (or can't be checked) while it rested
+                unread = over.startswith(KILLER_OVERLAP_UNREAD)
+                maker_cancel(row, "couldn't check your open bets on this game" if unread else "its game reached your overlap line", log)
+                if now - _CAP_LOGGED.get("maker_overlap_cancel", 0) > 600:
+                    _CAP_LOGGED["maker_overlap_cancel"] = now
+                    log(f"standing order cancelled ({x.get('game') or x['pick']}):", "couldn't check your open bets on this game"
+                        if unread else "this game is already at the overlap line")
     if mode == "off":
         MAKER_RETRY.pop(LEAGUE["code"], None)          # off posts nothing and checks nothing: no retry left to run
         return did
@@ -21889,12 +21966,15 @@ def maker_pass(games, book_snap, alert=None, log=print):
             break
         oid, status = None, "watching"
         if mode == "on":
-            over = killer_overlap([{"ticker": x["ticker"], "event": x.get("event") or "", "pick": x.get("pick")}])
+            over = killer_overlap([{"ticker": x["ticker"], "event": x.get("event") or "", "pick": x.get("pick")}],
+                                  who="standing order", memo=ov_memo)
             if over:                                   # #374: a game already at the overlap line (or bets unreadable) = no new real order
                 if now - _CAP_LOGGED.get("maker_overlap", 0) > 600:      # said once in a while, not every pass
                     _CAP_LOGGED["maker_overlap"] = now
-                    log("standing order not posted:", "couldn't check your open bets on this game"
+                    log(f"standing order not posted ({x.get('game') or x['pick']}):", "couldn't check your open bets on this game"
                         if over.startswith(KILLER_OVERLAP_UNREAD) else "this game is already at the overlap line")
+                if over.startswith(KILLER_OVERLAP_UNREAD):
+                    break                              # #1404: bets unreadable: stop posting for this pass, don't ask again per candidate
                 continue
             try:
                 oid = _maker_post(x["ticker"], n, price, kick - MAKER["cancel_mins"] * 60)
@@ -22158,7 +22238,7 @@ def opposite_side_refusal(ticker, side="yes"):
     return _opposing(ticker, side, held, "{want} was not bought.")
 
 
-UNREAD_BETS = "Couldn't check your open bets on this game, so nothing was bought. Try again in a minute."
+UNREAD_BETS = "Couldn't check your open bets on this game, so nothing was bought this time."
 
 
 def unread_take():
@@ -27116,10 +27196,16 @@ PANEL_LIVE = ("scheduled", "buying", "bought", "check")
 PANEL_TRIED = PANEL_LIVE + ("failed",)
 
 
+def _panel_tried(c):
+    """True when today's panel is done with this bet: live or failed (PANEL_TRIED), or skipped at the overlap line (#374;
+    until the panel is stopped and rebuilt), which would otherwise be offered, added and skipped again, with a message each time."""
+    return c.get("state") in PANEL_TRIED or bool(c.get("overlap"))
+
+
 def _extras_filter(items, real):
-    """Extras without any bet today's panel has tried (PANEL_TRIED) and without games a live panel bet is on."""
+    """Extras without any bet today's panel is done with (_panel_tried) and without games a live panel bet is on."""
     its = (real or {}).get("items", [])
-    taken = {c["id"] for c in its if c.get("state") in PANEL_TRIED}
+    taken = {c["id"] for c in its if _panel_tried(c)}
     used, used_f = _busy_of([c for c in its if c.get("state") in PANEL_LIVE])
     left = [c for c in items if c["id"] not in taken and not _busy_hit(c, used, used_f)]
     return hide_contradicting(left, lambda c: c.get("legs"))     # a combo against a single he holds is never offered
@@ -27139,7 +27225,8 @@ def panel_extras(real=None):
 # once), or overlap_pct% (8 by default) or more of the sizing base riding on it, is greyed in every pick list (Build board, Surprise me,
 # Best bets, Buy ideas, panel extras, long shots) with an "Add anyway" that only Pete's own tap sends (a per-request
 # allow list the page keeps in memory: nothing saved, nothing the panel, killer deals, standing orders or the hedge
-# read). Reads only what's already been read (no lookups); any failure means no guard, never a broken list.
+# read, except that Add anyway on a panel extra is saved with that bet: panel_add). Reads only what's already been read
+# (no lookups); any failure means no guard, never a broken list.
 OVERLAP = {"n": 2, "pct": 8}
 OVERLAP_ALLOW_MAX = 20
 
@@ -27421,7 +27508,8 @@ def overlap_note(legs, allow=()):
 # ---- the overlap guard for killer deals (issue #365, Pete 2026-11-23: "fix the 2 killer paths"). Stricter only: a
 # killer combo or single that touches a game already at the line (the same switch and numbers as the pick lists) is
 # skipped, never bought. Unlike the pick lists it fails closed: every source is read fresh and strictly, and anything
-# that can't be read skips the deal. Standing orders, the panel and the hedge are not changed by it.
+# that can't be read skips the deal. Standing orders (#1391) and the panel's auto-buy (#374) use the same check; the
+# hedge is not changed by it.
 KILLER_OVERLAP_UNREAD = "couldn't check your open bets on this game"
 KILLER_UNREAD_RETRY = 120     # seconds: a deal skipped only because the bets couldn't be read is looked at again after
 #                               this, not held off 6 hours like a real skip (a 429 shouldn't cost the deal)
@@ -27497,11 +27585,13 @@ def _positions_read():
     return pos
 
 
-def killer_exposure(now=None):
+def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=None):
     """game_exposure for a killer deal, every source read strictly (raises when any can't be read): Kalshi's combos
     (cap_bets: fresh, or the last good read ≤ CAP_READ_AGE), every single/spread/total position (read now), today's
     panel, the standing orders out there (mode on, posted), and killer deals bought (or 'check', or still 'buying')
-    in the last day, so a run can't stack on its own buys."""
+    in the last day, so a run can't stack on its own buys. `exclude_maker` (a resting standing order's own check, #1404): the posted order on that ticker is left out. `exclude_panel_id` (the panel's own check, #374): that item
+    is left out, so the bet being checked never counts against its own game, and so are the other items still only
+    `scheduled`: bets are bought one at a time, so each counts once it is buying, and the higher-ranked one goes first."""
     now = now or time.time()
     bets = cap_bets(now)
     singles = []
@@ -27513,36 +27603,79 @@ def killer_exposure(now=None):
     _panel_table()
     rows = store_rows_strict("select body from panel where day=? and mode='real'", (_panel_day(),))
     items = ((json.loads(rows[0]["body"]) or {}).get("items") or []) if rows else []
+    if exclude_panel_id is not None:
+        items = [dict(c, stake=_panel_cost(c)) for c in items
+                 if c.get("id") != exclude_panel_id and c.get("state") != "scheduled"]
     extra = [(json.loads(r["legs"]), r["stake"]) for r in
              store_rows_strict("select legs, stake from killer where mode='on' and status in ('bought', 'check', "
                                "'buying') and outcome is null and ts >= ?", (now - 86400,))]
     extra += [([r["ticker"]], (r["price"] or 0) * (r["n"] or 0)) for r in
-              store_rows_strict("select ticker, price, n from maker where mode='on' and status='posted'")]
+              store_rows_strict("select ticker, price, n from maker where mode='on' and status='posted'")
+              if exclude_maker is None or r["ticker"] != exclude_maker]
+    if held is not None:                                  # the tickers already counted outside the panel
+        held.update(x["t"] for x in singles)
+        held.update(ts[0] for ts, _ in extra if len(ts) == 1)
     return game_exposure(bets=bets, singles=singles, panel_items=items, extra=extra)
 
 
-def killer_overlap(legs):
+def _panel_cost(c):
+    """What a panel bet put at risk: the filled contracts at their price once bought, else its planned stake (a buy can
+    fill only partly)."""
+    if c.get("state") == "bought" and c.get("filled") and c.get("paid"):
+        return float(c["filled"]) * float(c["paid"])
+    return float(c.get("stake") or 0)
+
+
+def _over_allowance(ok, items):
+    """{game: [n, risk]} for one bet's saved Add anyway: what was open at the tap, plus those panel bets waiting at the
+    tap that have since been bought (or are buying, or unclear), at what they really cost when that is known."""
+    out = {}
+    for k, (n, risk, ids) in (ok or {}).items():
+        done = [i for i in items if i.get("id") in ids and i.get("state") in ("buying", "bought", "check")]
+        out[k] = [n + len(done), risk + sum(_panel_cost(i) for i in done)]
+    return out
+
+
+def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, allowed=None, exclude_maker=None):
     """None when a killer deal on these legs may go ahead, else the plain-English reason it's skipped. The switch off
     (Settings › Money "Hold back games I already have bets on") = None with nothing read, as before. On: any game it
     touches with overlap_n+ open bets, or overlap_pct% of the sizing base at risk, skips it; anything unreadable (the
-    account, positions, the history, the balance for the base) skips it too (fails closed)."""
+    account, positions, the history, the balance for the base) skips it too (fails closed).
+    `who` names the caller in the console line. `exclude_panel_id`: the panel's own check leaves that one item out of the
+    count. `memo`: a dict the caller keeps for one pass; once a read failed in it, the rest of that pass is treated as
+    unreadable without reading again (only ever stricter). `allowed` ({game: [n, risk]}, the panel only): Pete's own Add
+    anyway on this bet; that game passes while its open bets and dollars are no higher than that.
+    `exclude_maker` (#1404): a resting standing order's ticker; that order is not counted against its own game."""
     try:
         on, n_max, pct = overlap_settings()
     except Exception:
         return KILLER_OVERLAP_UNREAD + " (the setting couldn't be read)"
     if not on:
         return None
+    if memo is not None and memo.get("unread"):
+        return KILLER_OVERLAP_UNREAD
     try:
-        ex = killer_exposure()
+        kw = {}
+        if exclude_panel_id is not None:
+            kw["exclude_panel_id"] = exclude_panel_id
+        if exclude_maker is not None:
+            kw["exclude_maker"] = exclude_maker
+        ex = killer_exposure(**kw)
         base = _overlap_base(strict=True)
         if base is None:
             raise ValueError("no balance for the sizing base")
     except Exception as err:
-        print(f"killer deal overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
+        print(f"{who} overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
+        if memo is not None:
+            memo["unread"] = True
         return KILLER_OVERLAP_UNREAD
     for l in legs or []:
-        x = ex.get(overlap_key(l.get("event") or "", l.get("ticker") or ""))
+        k = overlap_key(l.get("event") or "", l.get("ticker") or "")
+        x = ex.get(k)
         if not x:
+            continue
+        ok = (allowed or {}).get(k)
+        if ok and x["n"] <= ok[0] and x["risk"] <= ok[1] + 0.01:
             continue
         if x["n"] >= n_max or x["risk"] >= base * pct / 100 - 1e-9:
             n = x["n"]
@@ -27552,12 +27685,15 @@ def killer_overlap(legs):
     return None
 
 
-def panel_add(ids, view, stakes=None):
+def panel_add(ids, view, stakes=None, allow=None):
     """Add bets from one sport's panel (or the new-since-you-approved extras) to today's already-approved panel,
     inside the day's panel budget, skipping any game today's panel already has a bet on. They're bought right away.
     Safe to repeat: a bet already in today's panel (anything but skipped/left out) is never added again, the check
     and the add happen in one locked step (panel_tx), and added extras leave the extras card at once. stakes: Pete's
-    own amounts ({id: dollars}, checked by own_panel_stakes), counted against the same budget room."""
+    own amounts ({id: dollars}, checked by own_panel_stakes), counted against the same budget room.
+    allow (extras only, #374): Pete's Add anyway list from that tap. A bet on one of those games is saved with what was
+    open on it just now and the panel bets waiting on it (over_ok), so the buy-time overlap check honours the tap but not
+    anything that lands later. Full auto never passes it."""
     src = panel_get("extra" if view == "extra" else f"view:{view}")
     if not src:
         return False, "Those picks are gone. Pull to refresh."
@@ -27570,6 +27706,15 @@ def panel_add(ids, view, stakes=None):
         return False, why
     ids = set(ids or [])
     msg = {}
+    games = lambda c: {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []}
+    allowed = overlap_allow(allow) if view == "extra" else set()
+    open_now, held = {}, set()
+    if any(c["id"] in ids and games(c) & allowed for c in src.get("items", [])) and overlap_settings()[0]:
+        try:
+            open_now = killer_exposure(exclude_panel_id="", held=held)   # as the buy reads it: waiting panel bets not counted
+        except Exception as err:
+            print(f"panel add overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
+            return False, "Couldn't check your open bets on those games. Try again in a minute."
 
     def fn(cur, st):
         if st != "approved" or not cur:
@@ -27579,11 +27724,19 @@ def panel_add(ids, view, stakes=None):
         used, used_f = _busy_of(active)
         room = float(cur.get("budget") or CFG.get("panel_budget", PANEL["budget"])) - sum(c["stake"] for c in active)
         added, skipped = [], []
+        mid_buy = set().union(*[games(i) for i in cur["items"] if i.get("state") == "buying"], set())
         for c in src["items"]:
             old = _item(cur, c["id"])
             if c["id"] not in ids or (old and old.get("state") in PANEL_TRIED):
                 continue
+            if old and old.get("overlap") and not games(c) & allowed:   # #374: skipped at the line earlier, no new tap
+                skipped.append(c["legs"][0]["pick"])
+                continue
             c = _own_apply(dict(c), own.get(c["id"]))
+            c.pop("over_ok", None)
+            if games(c) & allowed & mid_buy:              # an order on that game is out right now: what's open isn't settled
+                skipped.append(c["legs"][0]["pick"])
+                continue
             if not _start_ok(c, time.time(), 5 * 60):
                 skipped.append(c["legs"][0]["pick"])
                 continue
@@ -27599,6 +27752,16 @@ def panel_add(ids, view, stakes=None):
                     skipped.append(c["legs"][0]["pick"])
                     continue
             room -= c["stake"]
+            ok = {}
+            for k in games(c) & allowed:
+                x = open_now.get(k) or {"n": 0, "risk": 0.0}
+                n0, r0 = x["n"], x["risk"]
+                tap = getattr(allowed, "at", {}).get(k)       # #1404: the page's tap-time figures when it sent them; never above them
+                if tap:
+                    n0, r0 = min(n0, tap[0]), min(r0, tap[1])
+                ok[k] = [n0, r0, []]
+            if ok:
+                c["over_ok"] = ok
             g1, f1 = _busy_of([c])
             used |= g1
             used_f |= f1
@@ -27608,6 +27771,13 @@ def panel_add(ids, view, stakes=None):
                                      origin="extra" if view == "extra" else "added"))   # for the profit scoreboard
             added.append(c["legs"][0]["pick"])
         msg["added"], msg["skipped"] = added, skipped
+        waiting = [i for i in cur["items"] if i.get("state") == "scheduled"]
+        for i in waiting:                                 # panel bets waiting together on a game (this tap's too) were seen
+            for k, v in (i.get("over_ok") or {}).items():         # at the tap: whichever is bought first, the other still goes
+                if k not in allowed:                      # #1404: only the games THIS call's tap covers; a later add without a tap
+                    continue                              # (full auto, another view) never widens an earlier Add anyway
+                v[2] = sorted(set(v[2]) | {o["id"] for o in waiting if o["id"] != i["id"] and k in games(o)
+                                           and not (len(o.get("legs") or []) == 1 and o["legs"][0].get("ticker") in held)})
         msg["in"] = {c["id"] for c in cur["items"] if c["id"] in ids and c.get("state") in PANEL_TRIED}
         msg["dupe"] = sum(1 for c in cur["items"] if c["id"] in ids and c.get("state") in PANEL_LIVE) - len(added)
         msg["failed"] = [c["legs"][0]["pick"] for c in cur["items"] if c["id"] in ids and c.get("state") == "failed"]
@@ -28007,6 +28177,10 @@ def panel_reprice(pid, paused=False, now=None):
         return {"ok": False, "msg": "That bet isn't on today's panel any more. Pull down to reload Build."}
     if c.get("state") not in REPRICE_STATES:
         return {"ok": False, "msg": "Only a Skipped or Didn't buy bet can be priced again here."}
+    if c.get("overlap"):                              # #374: the panel won't buy it again today, whatever the price
+        return {"ok": True, "id": pid, "kind": c.get("kind"), "would": False, "at": int(now or time.time()),
+                "stake": round(float(c.get("stake") or 0), 2), "verdict": "Still wouldn't buy",
+                "why": "You already have enough riding on this game (Settings › Money › Hold back games I already have bets on), so the panel leaves this bet out today."}
     held, words = hold_refusal("buy")
     if held:
         return {"ok": False, "msg": words}
@@ -28161,6 +28335,15 @@ def panel_close_stale_ahead(now=None):
     return changed, checks
 
 
+PANEL_UNREAD_AFTER = 600          # seconds a panel bet waits on unreadable open bets before Pete is told (once a day)
+PANEL_UNREAD_TOLD = {"day": ""}
+
+
+def _held(c, why):
+    """The fields for a waiting bet's new hold; a "couldn't check your open bets" note doesn't outlive that hold."""
+    return dict({"hold": why}, **({"note": "", "bets_since": None} if c.get("hold") == "bets" else {}))
+
+
 def panel_exec(alert=None, log=print, paused=False, may_trade=True):
     """On the Mac every minute, and within seconds of an Approve/Add (ask_buy): buy every approved panel bet still
     waiting (rechecked first, swapped if needed), and run the paper panel the same way without money. There's no
@@ -28183,6 +28366,7 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
     except Exception as err:
         console_note(f"look-ahead close-out: {type(err).__name__}")
     no_base = {}                                      # the balance read once a pass (a failed read isn't cached)
+    ov_memo = {}                                      # #374: one failed read of open bets ends the reads for this pass
 
     def base_unread():
         if "v" not in no_base:
@@ -28212,27 +28396,30 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                     c = dict(c, live=True, kick_pre=f0.get("kick_pre"))   # under way now, and still good priced live
                     _set_items(day, mode, {c["id"]: {"live": True, "kick_pre": f0.get("kick_pre")}})
                 else:
+                    unread = c.get("hold") == "bets" and not c.get("live")     # #374: it waited on a read, not a price
                     _set_items(day, mode, {c["id"]: {"state": "skipped", "note": (
                         "games under way are switched off in Settings" if c.get("live") else
+                        "your open bets couldn't be checked before its game started" if unread else
                         "its game was about to start before the price could be checked")}})
                     if mode == "real":
                         out.append(f"⏭️ Panel: skipped {picks}: " + ("games under way are switched off." if c.get("live")
+                                                                     else "your open bets couldn't be checked in time." if unread
                                                                      else "its game starts too soon to buy safely."))
                     continue
             if mode == "real" and not paused and may_trade and (p.get("base_guess") or base_unread()):
                 if c.get("hold") != "balance":            # never buy on a guessed bankroll: wait for the balance
-                    _set_items(day, mode, {c["id"]: {"hold": "balance"}})
+                    _set_items(day, mode, {c["id"]: _held(c, "balance")})
                 continue
             if mode == "real" and (paused or not may_trade):
                 hold = "paused" if paused else "no key"   # the card says why it isn't bought yet
                 if c.get("hold") != hold:
-                    _set_items(day, mode, {c["id"]: {"hold": hold}})
+                    _set_items(day, mode, {c["id"]: _held(c, hold)})
                 continue
             if mode == "real":                            # Kalshi is refusing this account's orders (#134): wait it out
                 held, words = hold_refusal("buy", strict=True)         # without a request; nothing is skipped or swapped meanwhile
                 if held:
                     if c.get("hold") != "region":
-                        _set_items(day, mode, {c["id"]: {"hold": "region"}})
+                        _set_items(day, mode, {c["id"]: _held(c, "region")})
                     if restriction_tell("buy"):
                         out.append("⏸️ " + words)
                     continue
@@ -28241,7 +28428,7 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                 if mode == "real":                        # look at that sport again soon (sports_near)
                     BUY_WAIT[c["code"]] = now
                     if c.get("hold") != "price":
-                        _set_items(day, mode, {c["id"]: {"hold": "price"}})
+                        _set_items(day, mode, {c["id"]: _held(c, "price")})
                 continue
             if f is None:
                 alt = _replacement(c, p)
@@ -28273,6 +28460,25 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                             upd.update(pays=round(pays, 2), pct=round(pct, 4))
                 _set_items(day, mode, {c["id"]: upd})
                 continue
+            if mode == "real":                            # #374: a game already at the overlap line (or unreadable) = no buy
+                over = killer_overlap(upd.get("legs") or c["legs"], who="panel bet", exclude_panel_id=c["id"], memo=ov_memo,
+                                      allowed=_over_allowance(c.get("over_ok"), (panel_get(mode) or {}).get("items") or []))
+                if over and over.startswith(KILLER_OVERLAP_UNREAD):   # nothing placed, nothing wrong with the bet: waits, tried next pass
+                    if c.get("hold") != "bets" or not c.get("bets_since"):    # (a buy-time unread sets the hold alone)
+                        _set_items(day, mode, {c["id"]: {"hold": "bets", "note": UNREAD_BETS, "bets_since": now}})
+                    elif now - (c.get("bets_since") or now) >= PANEL_UNREAD_AFTER and PANEL_UNREAD_TOLD["day"] != day:
+                        PANEL_UNREAD_TOLD["day"] = day
+                        out.append("⚠️ Panel: your open bets on Kalshi couldn't be checked for a while, so it is waiting "
+                                   "and nothing is being bought. Check that Kalshi is reachable.")
+                    continue
+                if over:                                  # the reason carries dollar figures: the card gets plain words only
+                    _set_items(day, mode, {c["id"]: {"state": "skipped", "overlap": True,
+                                                     "note": "You already have enough riding on this game (Settings › Money › Hold back games I already have bets on), so the panel leaves this bet out today."}})
+                    log(f"panel: skipped {c['id']}, its game ({c.get('game') or (c.get('legs') or [{}])[0].get('game') or '?'}) is at the overlap line")
+                    gname = c.get("game") or ((c.get("legs") or [{}])[0].get("game") or "")
+                    out.append(f"⏭️ Panel: skipped {picks}: you already have enough on "
+                               + (f"{gname}." if gname else "this game."))
+                    continue
             # real money: claim it first (saved), then buy, then record
             claimed = {}
 
@@ -28282,6 +28488,9 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                     return None                           # cancelled or already taken in the meantime
                 it.update(upd, state="buying", buy_started=time.time())
                 it.pop("hold", None)
+                it.pop("bets_since", None)
+                if it.get("note") == UNREAD_BETS:
+                    it.pop("note")
                 claimed["ok"] = True
                 return cur, st
             panel_tx(day, mode, claim)

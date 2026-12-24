@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.22.213"
+WATCHER_VERSION = "2026.12.23.214"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
@@ -95,14 +95,14 @@ def push(conf, msg, title="Combo planner", priority="default", topic=None, pause
             web_url = (base + (click or "/")) if base else (click or "/")
             web_push(web_title or title, web_msg or msg, url=web_url, tag=tag, urgent=urgent)
         except Exception as err:
-            log("web push skipped:", type(err).__name__, err)
+            log("web push skipped:", type(err).__name__)   # never the text: it can carry the push endpoint URL
     try:
         r = requests.post(f"{NTFY}/{topic or conf['topic']}", data=msg.encode("utf-8"), timeout=10, headers=headers)
         if not topic:
             PUSHLOG.update(at=time.time(), ok=r.ok, title=title, msg=msg[:120], code=r.status_code)
     except requests.RequestException as err:
-        log("push failed:", err)
-        PUSHLOG.update(at=time.time(), ok=False, title=title, msg=f"failed: {err}"[:120], code=0)
+        log("push failed:", type(err).__name__)    # never the text: requests errors include the URL, which holds the private topic
+        PUSHLOG.update(at=time.time(), ok=False, title=title, msg=f"failed: {type(err).__name__}", code=0)
 
 
 NO_NOTIFIER = {"on": False}     # set when a background loop runs with no notifier: its alerts are not sent (shown in Settings)
@@ -312,7 +312,7 @@ def send_report(conf, E):
                       timeout=15, headers={"Cache": "yes"})
         return st
     except Exception as err:
-        log("report skipped:", type(err).__name__, err)
+        log("report skipped:", type(err).__name__)   # never the text: it can include the topic URL
         return None
 
 
@@ -5603,7 +5603,7 @@ def webapp_main():
                         return {"ok": False, "msg": "Couldn't check your open bets on those games. Try again in a minute."}
                     if left and not ids:
                         return {"ok": False, "msg": "You already have enough on those games. Tap Add anyway on one first."}
-                ok, msg = A.panel_add(ids, d.get("view") or "", stakes=d.get("stakes"))
+                ok, msg = A.panel_add(ids, d.get("view") or "", stakes=d.get("stakes"), allow=d.get("allow"))
                 if left:
                     msg = f"{msg} Left out {len(left)} on games you already have enough on."
                 return {"ok": ok, "msg": msg}
@@ -7267,6 +7267,7 @@ def hub_kalshi_send(E, req):
 
 HEARTBEAT_EVERY = 60            # seconds between beats (#1165)
 HEARTBEAT_TELL = 600            # one "still here" line per 10 minutes
+HEARTBEAT_PHONE_GAP = 1800      # at most one "Mac was away" phone push per 30 minutes
 HEARTBEAT_GAP = 180             # a beat this much later than due = the Mac was asleep, paused or cut off
 
 
@@ -7282,10 +7283,13 @@ def heartbeat_note(last_wall, now_wall, last_told, every=HEARTBEAT_EVERY, tell=H
     return None
 
 
-def heartbeat_loop():
-    """(#1165) Logs the sleep-gap and the periodic "still here" line. Writes only the log; it never raises and moves no money."""
-    last, told = time.time(), 0.0
-    while True:
+def heartbeat_loop(tell_phone=None, max_loops=None):
+    """(#1165) Logs the sleep-gap and the periodic "still here" line. Writes only the log; it never raises and moves no money.
+    `tell_phone` (optional) gets the sleep-gap line only, so the phone hears on wake that the Mac was away (an after-the-fact
+    alert through the existing push; it cannot warn while the Mac is asleep, that is tools/check_air_reachable.py's job)."""
+    last, told, phoned, loops = time.time(), 0.0, None, 0
+    while max_loops is None or loops < max_loops:     # max_loops is for tests only
+        loops += 1
         time.sleep(HEARTBEAT_EVERY)
         try:
             now = time.time()
@@ -7293,6 +7297,12 @@ def heartbeat_loop():
             if msg:
                 told = now
                 log(msg)
+                if tell_phone and "asleep or paused" in msg and (phoned is None or now - phoned >= HEARTBEAT_PHONE_GAP):
+                    phoned = now
+                    try:
+                        tell_phone(msg.replace("heartbeat: the Mac", "The Mac", 1).split(" (")[0])
+                    except Exception:
+                        pass
             last = now
         except Exception:
             pass
@@ -7802,7 +7812,8 @@ def main():
         threading.Thread(target=promote_loop, args=(E, conf, notifier), daemon=True, name="promote").start()
     if not backup:
         E.ff_start()    # (#1215) the fast feed lane: hot games' scores and order books, one shared read each, with a budget (idle when nothing is hot or the switch is off)
-    threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
+    threading.Thread(target=heartbeat_loop, args=(lambda m: push(conf, m, title="Mac was away", priority="low", web=False),),
+                     daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
     threading.Thread(target=update_loop, args=(E, conf), daemon=True, name="updates").start()
     log("watcher", WATCHER_VERSION, "engine", E.VERSION, "started")
     push(conf, f"Watcher started (planner {E.VERSION}). It's keeping an eye on your combos.", priority="low", web=False)

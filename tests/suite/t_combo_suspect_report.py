@@ -30,6 +30,7 @@ fine = [q(i, 1.25, "won" if i < 5 else "lost") for i in range(100)]
 sf = R.summarize(fine)[4]
 ok("hit at the model chance: CAP NOT SUPPORTED", near(sf["hit"], 0.05) and sf["verdict"] == "CAP NOT SUPPORTED")
 few = [q(i, 1.35, "lost") for i in range(10)]
+ok("short of the model by less than the bar is INCONCLUSIVE", R.verdict({"lo": 1.3, "settled": 99, "settled_distinct": 99, "z": -1.0, "hit": 0.04, "model": 0.05}) == "INCONCLUSIVE")
 ok("too few settled is COLLECTING", R.summarize(few)[5]["verdict"] == "COLLECTING")
 same = [q(i, 1.35, "lost", legs=[["X", 0.5, 0.5], ["Y", 0.5, 0.5]]) for i in range(100)]
 ok("the same combo asked 100 times is one distinct combo and stays COLLECTING", R.summarize(same)[5]["distinct"] == 1 and R.summarize(same)[5]["verdict"] == "COLLECTING")
@@ -80,7 +81,7 @@ def mutant(old, new):
 
 
 m = mutant("return \"CAP HELD\" if d[\"z\"] <= -SE_BAR else", "return \"CAP HELD\" if d[\"z\"] <= 0 else")
-ok("MUT a verdict that ignores the 2-error bar is caught", m["summarize"](fine)[4]["verdict"] != "CAP NOT SUPPORTED" or m["summarize"](held)[5]["verdict"] != "CAP HELD" or m["verdict"]({"lo": 1.3, "settled": 99, "settled_distinct": 99, "z": -1.0}) == "CAP HELD")
+ok("MUT a verdict that ignores the 2-error bar is caught", m["summarize"](fine)[4]["verdict"] != "CAP NOT SUPPORTED" or m["summarize"](held)[5]["verdict"] != "CAP HELD" or m["verdict"]({"lo": 1.3, "settled": 99, "settled_distinct": 99, "z": -1.0, "hit": 0.04, "model": 0.05}) == "CAP HELD")
 m = mutant("d[\"settled_distinct\"] < MIN_DISTINCT or ", "")
 ok("MUT the distinct-combo floor removed is caught", m["summarize"](same)[5]["verdict"] != "COLLECTING")
 m = mutant("if r.get(\"allowed_leg_misses\"):", "if False:")
@@ -94,3 +95,15 @@ try:
 except sqlite3.OperationalError:
     w2 = False
 ok("MUT a writable connection is caught", w2 is True)
+
+# ---- (#1404) the standard error counts each distinct combo once: repeats of one combo are not independent evidence
+def uq(i, k, out):
+    return q(i + 1000 * k, 1.35, out, legs=[["U%d" % i, 0.5, 0.5], ["V%d" % i, 0.5, 0.5]])
+
+
+once = [uq(i, 0, "won" if i < 2 else "lost") for i in range(100)]
+rep4 = [uq(i, k, "won" if i < 2 else "lost") for i in range(100) for k in range(4)]
+z1, z4 = R.summarize(once)[5]["z"], R.summarize(rep4)[5]["z"]
+ok("each quote asked 4 times: z equals the distinct-combo z, not 2x stronger", near(z1, z4) and R.summarize(rep4)[5]["distinct"] == 100)
+m = mutant("by.setdefault(_key(r), []).append(r)", "by.setdefault(r[\"ts\"], []).append(r)")
+ok("MUT repeats counted as independent is caught", not near(m["summarize"](rep4)[5]["z"], z1))

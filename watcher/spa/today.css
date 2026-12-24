@@ -37,3 +37,10 @@
 @media (prefers-reduced-motion:reduce){.tdy,.tda,.tdc,.tdsw button{transition:none}.tdc:active,.tdsw button:active{transform:none}.tdy:active,.tda:active:not(:disabled){transform:none}}
 /* best-day tag (record.js): a quiet tag on the second line, wraps with it, takes no taps */
 .tds .tdb{font-size:var(--t-xs);font-weight:800;color:var(--yes);background:var(--yesbg);border-radius:var(--r-sm);padding:1px var(--s2);white-space:nowrap}
+
+/* Combos / Singles / Combined net, under the Today strip's counts and on the Yesterday card (display only, nothing animates). */
+.nls{display:block!important;margin-top:var(--s2);padding-top:var(--s2);border-top:1px solid var(--line)}
+.nl{display:flex!important;justify-content:space-between;align-items:baseline;gap:var(--s3);font-size:var(--t-sm);color:var(--sub);padding:1px 0;font-variant-numeric:tabular-nums}
+.nl b{color:var(--ink);font-weight:700}.nl b.up{color:var(--yes)}.nl b.down{color:var(--no)}
+.nlk small{color:var(--mute)}.nlc{margin-top:2px;padding-top:3px;border-top:1px dashed var(--line);color:var(--ink);font-weight:700}.nlc b{font-weight:800}
+.recap .nls{display:block}

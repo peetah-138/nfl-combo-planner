@@ -9,6 +9,7 @@
 import os, time, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.CFG["overlap_guard"] = False   # (#374) this test is not about the overlap guard (see t_panel_overlap)
 E.injury_note = lambda code, *teams, hours=48: ([], False)   # no injury news: never ESPN's real report (netguard)
 import datetime as _dt; _u = _dt.datetime.now(_dt.timezone.utc); E.PACIFIC = _dt.timezone(_dt.timedelta(hours=round(12 - _u.hour - _u.minute / 60)))
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
@@ -48,6 +49,7 @@ E.kalshi_send = lambda *a, **k: {}
 # ---- (3) Buy straight prices Pete's amount (single_buy_quote), with its sums and limits
 E.set_league("nba")
 E.CFG["budget"] = 100.0
+E.CFG["overlap_guard"] = False   # (#374) this test is not about the overlap guard; set_league can reset it
 E.can_trade = lambda: True
 E.market_open = lambda t: (True, {"yes_sub_title": "Denver", "event_ticker": "KXNBAGAME-26NOV30DENLAL",
                                   "expected_expiration_time": "2099-01-01T00:00:00Z"})

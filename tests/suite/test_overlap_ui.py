@@ -34,7 +34,7 @@ def load():
     A.ACCT_CACHE.update(at=time.time(), value=([bet(BOS, DEN, 3.0), bet(BOS, MIL, 3.0)], 211.03, "test"))
     A.panel_extras = lambda real=None: {"items": [{"id": "extra:bos", "legs": [{"ticker": BOS + "-BOS", "event": BOS}]},
                                                   {"id": "extra:phx", "legs": [{"ticker": f"KXNBAGAME-{tk}PHXGSW-PHX"}]}]}
-    A.panel_add = lambda ids, view, stakes=None: (ADDED.append(list(ids)) or True, f"Added {len(ids)}.")
+    A.panel_add = lambda ids, view, stakes=None, **k: (ADDED.append(list(ids)) or True, f"Added {len(ids)}.")
     REF["A"] = A
     return A
 

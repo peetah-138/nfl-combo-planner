@@ -247,8 +247,9 @@ ok("panel combo, Pause comes on mid-pass: nothing sent, flagged paused (the bet 
    err is None and got and got[0] is False and got[2].get("paused") and noput(), (got, err))
 E.TRADING_PAUSED = None
 i = SRC.index("def panel_exec")
+body = SRC[i:SRC.index("\ndef ", i + 1)]      # the whole function, however long it grows
 ok("...panel_exec puts a paused bet back to 'scheduled' (hold paused), not 'failed'",
-   'if ok is False and d.get("paused"):' in SRC[i:i + 12000] and '"state": "scheduled", "hold": "paused"' in SRC[i:i + 12000])
+   'if ok is False and d.get("paused"):' in body and '"state": "scheduled", "hold": "paused"' in body)
 ledger_reset(); SCRIPT.clear(); SCRIPT[("PUT", "accept")] = boom(RuntimeError("expired (400)"))
 got, err = attempt(E._buy_panel_bet, dict(pc))
 ok("panel combo, a clear 4xx: a refusal (ok False)", err is None and got and got[0] is False, (got, err))

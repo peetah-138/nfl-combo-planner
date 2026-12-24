@@ -14,6 +14,7 @@ E.fetch_account = lambda **k: ([], 300.0, None)
 E.ACCT_CACHE.update(at=time.time(), value=([], 300.0, None))   # (#880) the overlap check needs the balance the real read caches; (r163) read within CAP_READ_AGE, as cap_bets' fresh read leaves it
 E.SINGLES.update(seen=True, read_at=time.time())   # (#883) the open singles count as read from the account
 E.account_events = lambda *a, **k: set()
+E.CFG["overlap_guard"] = False   # not about the overlap guard (#374), which has its own test, t_panel_overlap
 SENT = []
 E.kalshi_send = lambda *a, **k: (SENT.append((a, k)) or {})          # every Kalshi call is recorded, none leaves
 E.book_depth = lambda t, max_age=60: {"ask": 0.50, "bid": 0.49}
