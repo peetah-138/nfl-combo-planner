@@ -91,7 +91,7 @@ def t_at_line():
     st = items()[A["id"]]
     ok("panel bet on a game with 2 open bets: not bought", not BOUGHT and st["state"] == "skipped")
     ok("...with plain words and no dollar figure on the card or in the message",
-       "overlap" in st["note"] and "$" not in st["note"] and not any("$" in x for x in out))
+       "enough riding on this game" in st["note"] and "$" not in st["note"] and not any("$" in x for x in out))
 
 
 def t_pct_line():
@@ -160,7 +160,7 @@ def t_stays_out():
     E.panel_add([A["id"]], "extra")
     ok("...and can't be added back today", items()[A["id"]]["state"] == "skipped" and not BOUGHT)
     r = E.panel_reprice(A["id"])
-    ok("...and a fresh price agrees with the skip", r["ok"] and r["would"] is False and "overlap" in r["why"])
+    ok("...and a fresh price agrees with the skip", r["ok"] and r["would"] is False and "enough riding on this game" in r["why"])
 
 
 def t_siblings():
