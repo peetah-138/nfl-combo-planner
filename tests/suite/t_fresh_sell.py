@@ -216,12 +216,14 @@ def sec_d():
     M.book_depth = lambda tk, max_age=60: {"bid": 0.50, "ask": 0.51, "bid_size": 9, "ask_size": 9}
     x = {"t": T, "n": 10, "cost": 5.0}
     ok("D1 spring: net under what was paid = skip", M.fresh_single_sale(x, "yes", 0.60, 0.61, 0.0, 0, spring=True)[2] is not None)
+    ok("D7 (#1404) a spring skip under what was paid says so", "under what was paid" in (M.fresh_single_sale(x, "yes", 0.60, 0.61, 0.0, 0, spring=True)[2] or ""))
     ok("D2 not spring: no cost line, only the floor", M.fresh_single_sale(x, "yes", 0.60, 0.61, 0.0, 0, spring=False)[:2] == (0.50, 0.51))
     M.book_depth = lambda tk, max_age=60: {"bid": 0.60, "ask": 0.61, "bid_size": 9, "ask_size": 9}
     ok("D3 spring with the net over cost sells", M.fresh_single_sale(x, "yes", 0.60, 0.61, 0.0, 0, spring=True)[2] is None)
     M.book_depth = lambda tk, max_age=60: {"bid": 0.60, "ask": 0.61, "bid_size": 9, "ask_size": 9}
     ok("D5 spring cost line uses the per-order rounded fee: 1 contract at 60c nets 0.5832 plain but 0.58 rounded, so cost 0.583 is a skip", M.fresh_single_sale({"t": T, "n": 1, "cost": 0.583}, "yes", 0.60, 0.61, 0.0, 0, spring=True)[2] is not None)
     ok("D6 ...a lower cost (0.575) still sells, and the floor check stays on the plain fee", M.fresh_single_sale({"t": T, "n": 1, "cost": 0.575}, "yes", 0.60, 0.61, 0.5832, 0, spring=True)[2] is None)
+    ok("D8 (#1404) a skip under the sale's own floor still says profit line", "profit line" in (M.fresh_single_sale(x, "yes", 0.60, 0.61, 1000.0, 0, spring=True)[2] or ""))
     M.book_depth = lambda tk, max_age=60: {"bid": 0.35, "ask": 0.40, "bid_size": 9, "ask_size": 9}
     ok("D4 NO side prices from 1 - the YES ask", M.fresh_single_sale(dict(x, cost=1.0), "no", 0.50, 0.55, 0.0, 0)[:2] == (0.60, 0.65))
 

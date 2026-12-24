@@ -95,3 +95,15 @@ try:
 except sqlite3.OperationalError:
     w2 = False
 ok("MUT a writable connection is caught", w2 is True)
+
+# ---- (#1404) the standard error counts each distinct combo once: repeats of one combo are not independent evidence
+def uq(i, k, out):
+    return q(i + 1000 * k, 1.35, out, legs=[["U%d" % i, 0.5, 0.5], ["V%d" % i, 0.5, 0.5]])
+
+
+once = [uq(i, 0, "won" if i < 2 else "lost") for i in range(100)]
+rep4 = [uq(i, k, "won" if i < 2 else "lost") for i in range(100) for k in range(4)]
+z1, z4 = R.summarize(once)[5]["z"], R.summarize(rep4)[5]["z"]
+ok("each quote asked 4 times: z equals the distinct-combo z, not 2x stronger", near(z1, z4) and R.summarize(rep4)[5]["distinct"] == 100)
+m = mutant("by.setdefault(_key(r), []).append(r)", "by.setdefault(r[\"ts\"], []).append(r)")
+ok("MUT repeats counted as independent is caught", not near(m["summarize"](rep4)[5]["z"], z1))

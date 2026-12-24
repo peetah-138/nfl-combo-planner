@@ -13,6 +13,8 @@ RATIOS only (money back per unit of cost), never an amount. Bets the cap never f
 """
 import argparse
 import json
+import os
+import pathlib
 import sqlite3
 import sys
 from collections import OrderedDict
@@ -106,7 +108,7 @@ def build(bets):
 def load(db, days=None):
     """(shadow rows, ledger dict, note). Opens read-only; a missing file or table is a note, not a crash."""
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con = sqlite3.connect(pathlib.Path(os.path.expanduser(str(db))).absolute().as_uri() + "?mode=ro", uri=True)
     except sqlite3.Error as err:
         return [], {}, f"cannot open the history file ({type(err).__name__})"
     try:

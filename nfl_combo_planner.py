@@ -10499,7 +10499,8 @@ def fresh_single_sale(x, side, bid, ask, floor, fails, spring=False):
         net_order = x["n"] * (price - single_fee(price, max(1, int(math.floor(float(x["n"]) + 1e-6)))))   # Kalshi's per-order rounded fee, as single_sell_reason's spring cost check uses (never more than a cent or two above the plain fee)
         if net < float(floor or 0) - 1e-9 or (spring and net_order < float(x.get("cost") or 0) - 1e-9):
             FRESH_SELL_STATS["skipped"] += 1
-            return price, fa, "the fresh price is under the sale's profit line"
+            return price, fa, ("the fresh price is under what was paid" if net >= float(floor or 0) - 1e-9
+                           else "the fresh price is under the sale's profit line")
         return price, fa, None
     except Exception:
         return bid, ask, None
@@ -21830,6 +21831,7 @@ def maker_pass(games, book_snap, alert=None, log=print):
         mode = "watch"                                 # Pause, read live (not the settings file): real ones are cancelled
     now, did = time.time(), []
     sides = {x["ticker"]: x for sd in games.values() for x in sd}
+    ov_memo = {}                                       # #374/#1404: one failed read of open bets ends the reads for this whole pass
     for row in maker_open():                           # switched modes: what the old mode left out there goes
         if (row["mode"] == "on") != (mode == "on") or mode == "off":
             maker_cancel(row, f"switched to {mode}", log)
@@ -21873,6 +21875,16 @@ def maker_pass(games, book_snap, alert=None, log=print):
             maker_cancel(row, f"fair moved {row['fair']:.0%} → {fair_now:.0%}", log)   # re-posted below
         elif not sharp_backed(book_snap, x["pick"], fair_now):
             maker_cancel(row, "no odds-service line behind the price any more (free lines alone)", log)   # #344
+        elif row["mode"] == "on" and row.get("status") == "posted":
+            over = killer_overlap([{"ticker": x["ticker"], "event": x.get("event") or "", "pick": x.get("pick")}],
+                                  who="standing order", memo=ov_memo, exclude_maker=row["ticker"])
+            if over:                                   # #1404: its game reached the overlap line (or can't be checked) while it rested
+                unread = over.startswith(KILLER_OVERLAP_UNREAD)
+                maker_cancel(row, "couldn't check your open bets on this game" if unread else "its game reached your overlap line", log)
+                if now - _CAP_LOGGED.get("maker_overlap_cancel", 0) > 600:
+                    _CAP_LOGGED["maker_overlap_cancel"] = now
+                    log(f"standing order cancelled ({x.get('game') or x['pick']}):", "couldn't check your open bets on this game"
+                        if unread else "this game is already at the overlap line")
     if mode == "off":
         MAKER_RETRY.pop(LEAGUE["code"], None)          # off posts nothing and checks nothing: no retry left to run
         return did
@@ -21916,7 +21928,6 @@ def maker_pass(games, book_snap, alert=None, log=print):
         _CAP_LOGGED["maker_sharp"] = now
         log(f"standing orders: {free_only} left out, {NEED_SHARP_WHY}")
     cands.sort(key=lambda t: t[0])
-    ov_memo = {}                                       # #374: one failed read of open bets ends the reads for this pass
     for kick, x, price in cands:
         if len(live) >= MAKER["max_orders"] or x["event"] in held_events:
             continue
@@ -21931,8 +21942,10 @@ def maker_pass(games, book_snap, alert=None, log=print):
             if over:                                   # #374: a game already at the overlap line (or bets unreadable) = no new real order
                 if now - _CAP_LOGGED.get("maker_overlap", 0) > 600:      # said once in a while, not every pass
                     _CAP_LOGGED["maker_overlap"] = now
-                    log("standing order not posted:", "couldn't check your open bets on this game"
+                    log(f"standing order not posted ({x.get('game') or x['pick']}):", "couldn't check your open bets on this game"
                         if over.startswith(KILLER_OVERLAP_UNREAD) else "this game is already at the overlap line")
+                if over.startswith(KILLER_OVERLAP_UNREAD):
+                    break                              # #1404: bets unreadable: stop posting for this pass, don't ask again per candidate
                 continue
             try:
                 oid = _maker_post(x["ticker"], n, price, kick - MAKER["cancel_mins"] * 60)
@@ -27543,11 +27556,11 @@ def _positions_read():
     return pos
 
 
-def killer_exposure(now=None, exclude_panel_id=None, held=None):
+def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=None):
     """game_exposure for a killer deal, every source read strictly (raises when any can't be read): Kalshi's combos
     (cap_bets: fresh, or the last good read ≤ CAP_READ_AGE), every single/spread/total position (read now), today's
     panel, the standing orders out there (mode on, posted), and killer deals bought (or 'check', or still 'buying')
-    in the last day, so a run can't stack on its own buys. `exclude_panel_id` (the panel's own check, #374): that item
+    in the last day, so a run can't stack on its own buys. `exclude_maker` (a resting standing order's own check, #1404): the posted order on that ticker is left out. `exclude_panel_id` (the panel's own check, #374): that item
     is left out, so the bet being checked never counts against its own game, and so are the other items still only
     `scheduled`: bets are bought one at a time, so each counts once it is buying, and the higher-ranked one goes first."""
     now = now or time.time()
@@ -27568,7 +27581,8 @@ def killer_exposure(now=None, exclude_panel_id=None, held=None):
              store_rows_strict("select legs, stake from killer where mode='on' and status in ('bought', 'check', "
                                "'buying') and outcome is null and ts >= ?", (now - 86400,))]
     extra += [([r["ticker"]], (r["price"] or 0) * (r["n"] or 0)) for r in
-              store_rows_strict("select ticker, price, n from maker where mode='on' and status='posted'")]
+              store_rows_strict("select ticker, price, n from maker where mode='on' and status='posted'")
+              if exclude_maker is None or r["ticker"] != exclude_maker]
     if held is not None:                                  # the tickers already counted outside the panel
         held.update(x["t"] for x in singles)
         held.update(ts[0] for ts, _ in extra if len(ts) == 1)
@@ -27593,7 +27607,7 @@ def _over_allowance(ok, items):
     return out
 
 
-def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, allowed=None):
+def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, allowed=None, exclude_maker=None):
     """None when a killer deal on these legs may go ahead, else the plain-English reason it's skipped. The switch off
     (Settings › Money "Hold back games I already have bets on") = None with nothing read, as before. On: any game it
     touches with overlap_n+ open bets, or overlap_pct% of the sizing base at risk, skips it; anything unreadable (the
@@ -27601,7 +27615,8 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, al
     `who` names the caller in the console line. `exclude_panel_id`: the panel's own check leaves that one item out of the
     count. `memo`: a dict the caller keeps for one pass; once a read failed in it, the rest of that pass is treated as
     unreadable without reading again (only ever stricter). `allowed` ({game: [n, risk]}, the panel only): Pete's own Add
-    anyway on this bet; that game passes while its open bets and dollars are no higher than that."""
+    anyway on this bet; that game passes while its open bets and dollars are no higher than that.
+    `exclude_maker` (#1404): a resting standing order's ticker; that order is not counted against its own game."""
     try:
         on, n_max, pct = overlap_settings()
     except Exception:
@@ -27611,7 +27626,12 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, al
     if memo is not None and memo.get("unread"):
         return KILLER_OVERLAP_UNREAD
     try:
-        ex = killer_exposure(exclude_panel_id=exclude_panel_id) if exclude_panel_id is not None else killer_exposure()
+        kw = {}
+        if exclude_panel_id is not None:
+            kw["exclude_panel_id"] = exclude_panel_id
+        if exclude_maker is not None:
+            kw["exclude_maker"] = exclude_maker
+        ex = killer_exposure(**kw)
         base = _overlap_base(strict=True)
         if base is None:
             raise ValueError("no balance for the sizing base")
@@ -27703,7 +27723,14 @@ def panel_add(ids, view, stakes=None, allow=None):
                     skipped.append(c["legs"][0]["pick"])
                     continue
             room -= c["stake"]
-            ok = {k: [x["n"], x["risk"], []] for k, x in ((k, open_now.get(k) or {"n": 0, "risk": 0.0}) for k in games(c) & allowed)}
+            ok = {}
+            for k in games(c) & allowed:
+                x = open_now.get(k) or {"n": 0, "risk": 0.0}
+                n0, r0 = x["n"], x["risk"]
+                tap = getattr(allowed, "at", {}).get(k)       # #1404: the page's tap-time figures when it sent them; never above them
+                if tap:
+                    n0, r0 = min(n0, tap[0]), min(r0, tap[1])
+                ok[k] = [n0, r0, []]
             if ok:
                 c["over_ok"] = ok
             g1, f1 = _busy_of([c])
@@ -27718,6 +27745,8 @@ def panel_add(ids, view, stakes=None, allow=None):
         waiting = [i for i in cur["items"] if i.get("state") == "scheduled"]
         for i in waiting:                                 # panel bets waiting together on a game (this tap's too) were seen
             for k, v in (i.get("over_ok") or {}).items():         # at the tap: whichever is bought first, the other still goes
+                if k not in allowed:                      # #1404: only the games THIS call's tap covers; a later add without a tap
+                    continue                              # (full auto, another view) never widens an earlier Add anyway
                 v[2] = sorted(set(v[2]) | {o["id"] for o in waiting if o["id"] != i["id"] and k in games(o)
                                            and not (len(o.get("legs") or []) == 1 and o["legs"][0].get("ticker") in held)})
         msg["in"] = {c["id"] for c in cur["items"] if c["id"] in ids and c.get("state") in PANEL_TRIED}
@@ -28416,8 +28445,10 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                 if over:                                  # the reason carries dollar figures: the card gets plain words only
                     _set_items(day, mode, {c["id"]: {"state": "skipped", "overlap": True,
                                                      "note": "this game is already at your overlap line"}})
-                    log(f"panel: skipped {c['id']}, its game is at the overlap line")
-                    out.append(f"⏭️ Panel: skipped {picks}: you already have enough on this game.")
+                    log(f"panel: skipped {c['id']}, its game ({c.get('game') or (c.get('legs') or [{}])[0].get('game') or '?'}) is at the overlap line")
+                    gname = c.get("game") or ((c.get("legs") or [{}])[0].get("game") or "")
+                    out.append(f"⏭️ Panel: skipped {picks}: you already have enough on "
+                               + (f"{gname}." if gname else "this game."))
                     continue
             # real money: claim it first (saved), then buy, then record
             claimed = {}
