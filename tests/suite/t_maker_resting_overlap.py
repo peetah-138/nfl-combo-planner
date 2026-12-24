@@ -136,7 +136,6 @@ def scenarios(E):
         E._maker_status = lambda oid: (_ for _ in ()).throw(E.KalshiRefused("not found", 404, "not_found"))
         run()
         r["structured_404_gone"] = status_of(E, T4)[0] == "cancelled"
-        rest_again = True
     finally:
         E.kalshi_send = keep
         E._maker_status = lambda oid: ("resting", 0)
