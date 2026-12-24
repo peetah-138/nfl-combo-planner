@@ -343,3 +343,15 @@ E._positions_strict = lambda: list(POS)
 E.panel_exec(paused=False)
 it = E.panel_get("real")["items"][0]
 ok("panel: next pass, bets readable, it buys", it["state"] == "bought", (it["state"], it.get("note")))
+
+# An unreadable read on a MANUAL single or combo refusal says nothing was bought, and never promises a retry on its own.
+def _boom(*a, **k): raise RuntimeError("unreadable")
+_hs, _ha = E._held_stances, E._held_all
+E._held_stances, E._held_all = _boom, _boom
+r_single = E.opposite_side_refusal(f"{CHI}-CHI")
+r_combo = E.combo_contradiction([f"{CHI}-CHI", f"{MIA}-MIA"])
+E._held_stances, E._held_all = _hs, _ha
+ok("manual single, unreadable bets: says nothing was bought, no retry promise",
+   bool(r_single) and "nothing was bought" in r_single and "on its own" not in r_single and r_single == E.UNREAD_BETS)
+ok("manual combo, unreadable bets: says nothing was bought, no retry promise",
+   bool(r_combo) and "nothing was bought" in r_combo and "on its own" not in r_combo and r_combo == E.UNREAD_BETS)
