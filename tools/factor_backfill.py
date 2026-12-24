@@ -4,11 +4,17 @@
     python3 tools/factor_backfill.py soccer --seasons 2015-2024            # football-data.co.uk results + closing odds
     python3 tools/factor_backfill.py mlb --seasons 2022-2025               # MLB Stats API schedule/pitchers/venue + Open-Meteo weather
     python3 tools/factor_backfill.py nfl-weather --since 2006              # Open-Meteo hourly weather for OUTDOOR NFL games with blank weather
+    python3 tools/factor_backfill.py nhl --seasons 2015-2025               # NHL stats API schedule/results (rest, travel, kickoff time)
+    python3 tools/factor_backfill.py nhl-odds --seasons 2023-2025          # ESPN pre-game moneylines for NHL games (the "market")
+    python3 tools/factor_backfill.py ncaamb-odds --limit 2000              # ESPN consensus moneylines for a seeded random sample of NCAAMB games
 
 What it fetches (an allowlist; anything else is refused; one request a second via time.sleep; a generic user agent; nothing is
 sent but the URL; no key, no login, no personal data; an answer already on disk is never fetched again):
   football-data.co.uk   /mmz4281/<season>/<league>.csv    free to use for research, credit the site
   statsapi.mlb.com      /api/v1/schedule                  MLB Advanced Media public stats API, personal / non-commercial use
+  api-web.nhle.com      /v1/schedule/<date>               NHL stats API (unofficial, no key), personal use
+  site.api.espn.com     /apis/site/v2/sports/{hockey/nhl,basketball/mens-college-basketball}/{scoreboard,summary}
+                                                         ESPN public site API (unofficial, no key), personal use; only the odds block is kept
   archive-api.open-meteo.com  /v1/archive                 Open-Meteo historical weather (ERA5 reanalysis), free for NON-COMMERCIAL use,
                                                          CC-BY 4.0, <= 10,000 calls a day; values are a grid model, not a stadium sensor
 Everything lands under ~/dev/research/factor-study/ (override with --cache or FACTOR_CACHE), never in the repo. The app never reads it.
@@ -34,7 +40,9 @@ GAP_S = 1.0
 ALLOW = (("www.football-data.co.uk", r"/mmz4281/\d{4}/[A-Z]{1,3}\d?\.csv"),
          ("football-data.co.uk", r"/mmz4281/\d{4}/[A-Z]{1,3}\d?\.csv"),
          ("statsapi.mlb.com", r"/api/v1/schedule"),
-         ("archive-api.open-meteo.com", r"/v1/archive"))
+         ("archive-api.open-meteo.com", r"/v1/archive"),
+         ("api-web.nhle.com", r"/v1/schedule/\d{4}-\d{2}-\d{2}"),
+         ("site.api.espn.com", r"/apis/site/v2/sports/(hockey/nhl|basketball/mens-college-basketball)/(scoreboard|summary)"))
 
 
 class Unavailable(Exception):
@@ -72,7 +80,8 @@ class Fetcher:
             raise Unavailable("unsafe cache name")
         return self.cache / name
 
-    def get(self, url, name):
+    def get(self, url, name, reduce=None):
+        """`reduce` (optional) turns the raw answer into the smaller bytes that are cached and returned (e.g. only the odds block)."""
         p = self.path(name)
         if p.exists():
             return p.read_bytes()
@@ -94,6 +103,11 @@ class Fetcher:
                 raise Unavailable("the source answered %d" % err.code)
             except (urllib.error.URLError, OSError) as err:
                 raise Unavailable("the source could not be reached (%s)" % type(err).__name__)
+        if reduce is not None:
+            try:
+                data = reduce(data)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise Unavailable("the answer could not be read")
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".tmp")
         tmp.write_bytes(data)
@@ -212,6 +226,144 @@ def mlb(f, seasons, say=print):
     say("mlb: %d open-air venue-seasons, %d requests" % (len(venues), f.requests))
 
 
+# ------------------------------------------------------------------ NHL (stats API schedule + ESPN odds)
+def nhl_slim_schedule(raw):
+    """NHL stats API schedule answer -> compact JSON bytes: one record per finished or scheduled game, nothing personal."""
+    out = []
+    for day in json.loads(raw).get("gameWeek", []):
+        for g in day.get("games", []):
+            h, a = g.get("homeTeam") or {}, g.get("awayTeam") or {}
+            out.append({"id": g.get("id"), "type": g.get("gameType"), "utc": g.get("startTimeUTC"), "off": g.get("venueUTCOffset"),
+                        "neutral": bool(g.get("neutralSite")), "state": g.get("gameState"),
+                        "home": h.get("abbrev"), "away": a.get("abbrev"), "hs": h.get("score"), "as": a.get("score"),
+                        "end": (g.get("gameOutcome") or {}).get("lastPeriodType")})
+    return json.dumps(out).encode()
+
+
+def season_weeks(season):
+    """Monday-ish week starts (every 7 days) from 1 Oct to 25 Jun of the season that starts in `season`."""
+    from datetime import date, timedelta
+    d, end = date(season, 10, 1), date(season + 1, 6, 25)
+    while d <= end:
+        yield d.isoformat()
+        d += timedelta(days=7)
+
+
+def nhl(f, seasons, say=print):
+    n = 0
+    for s in seasons:
+        for d in season_weeks(s):
+            try:
+                f.get("https://api-web.nhle.com/v1/schedule/" + d, "nhl/sched_%s.json" % d, reduce=nhl_slim_schedule)
+                n += 1
+            except Unavailable as err:
+                say("SKIPPED nhl %s: %s" % (d, err))
+    say("nhl: %d weekly schedule files, %d requests" % (n, f.requests))
+
+
+def espn_slim_scoreboard(raw):
+    """ESPN scoreboard -> [{id, home, away, hs, as}] (ids to ask for odds, plus the score used to join)."""
+    out = []
+    for e in json.loads(raw).get("events", []):
+        c = (e.get("competitions") or [{}])[0]
+        t = {x.get("homeAway"): x for x in c.get("competitors", [])}
+        if "home" in t and "away" in t:
+            out.append({"id": str(e.get("id")), "home": t["home"]["team"].get("abbreviation"), "away": t["away"]["team"].get("abbreviation"),
+                        "hs": num(t["home"].get("score")), "as": num(t["away"].get("score")), "date": (e.get("date") or "")[:16]})
+    return json.dumps(out).encode()
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def espn_slim_odds(raw):
+    """ESPN game summary -> only the odds block: [{provider, spread, home_ml, away_ml}] plus the game's start time and home team id.
+    Everything else in the (large) answer is dropped before it is cached."""
+    js = json.loads(raw)
+    out = []
+    for p in js.get("pickcenter") or []:
+        h, a = p.get("homeTeamOdds") or {}, p.get("awayTeamOdds") or {}
+        out.append({"provider": (p.get("provider") or {}).get("name"), "spread": num(p.get("spread")),
+                    "home_ml": num(h.get("moneyLine")), "away_ml": num(a.get("moneyLine"))})
+    comp = ((js.get("header") or {}).get("competitions") or [{}])[0]
+    return json.dumps({"odds": out, "date": (comp.get("date") or "")[:16], "neutral": bool(comp.get("neutralSite"))}).encode()
+
+
+def nhl_odds(f, seasons, limit=None, seed=7, say=print):
+    """For every cached NHL game date in `seasons`: ESPN scoreboard (event ids), then odds for a seeded random order of the
+    events, at most `limit` summary requests (any prefix is a random sample). Returns the number of odds files on disk."""
+    import random
+    dates = set()
+    for s in seasons:
+        for d in season_weeks(s):
+            p = f.cache / ("nhl/sched_%s.json" % d)
+            if not p.exists():
+                continue
+            for g in json.loads(p.read_text()):
+                if g.get("type") == 2 and g.get("utc"):
+                    dates.add(et_date(g["utc"]))
+    events = []
+    for d in sorted(dates):
+        try:
+            sb = json.loads(f.get("https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard?dates=" + d.replace("-", ""),
+                                  "nhl/espn_sb_%s.json" % d, reduce=espn_slim_scoreboard))
+        except (Unavailable, ValueError) as err:
+            say("SKIPPED nhl scoreboard %s: %s" % (d, err))
+            continue
+        events += [e["id"] for e in sb]
+    random.Random(seed).shuffle(events)
+    done = 0
+    for eid in events:
+        try:
+            have = (f.cache / ("nhl/odds_%s.json" % eid)).exists()
+            if not have and limit is not None and done >= limit:
+                break
+            f.get("https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/summary?event=" + eid, "nhl/odds_%s.json" % eid, reduce=espn_slim_odds)
+            done += 0 if have else 1
+        except Unavailable as err:
+            say("SKIPPED nhl odds %s: %s" % (eid, err))
+    say("nhl-odds: %d events listed, %d new odds files, %d requests" % (len(events), done, f.requests))
+
+
+def et_date(utc):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    return datetime.strptime(utc[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+
+# ------------------------------------------------------------------ NCAAMB (ESPN odds for a seeded random sample of games)
+def ncaamb_ids(research):
+    """Game ids from the research folder's mbb_games.parquet, in a fixed seeded random order (pandas needed only here)."""
+    import random
+    import pandas as pd
+    d = pd.read_parquet(Path(research) / "basketball" / "built" / "mbb_games.parquet", columns=["game_id"])
+    ids = [str(int(x)) for x in d["game_id"]]
+    random.Random(7).shuffle(ids)
+    return ids
+
+
+def ncaamb_odds(f, ids, limit=2000, say=print):
+    new = 0
+    for gid in ids:
+        if not re.fullmatch(r"\d{6,12}", gid):
+            continue
+        if (f.cache / ("ncaamb/odds_%s.json" % gid)).exists():
+            continue
+        if new >= limit:
+            break
+        try:
+            f.get("https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/summary?event=" + gid,
+                  "ncaamb/odds_%s.json" % gid, reduce=espn_slim_odds)
+            new += 1
+        except Unavailable as err:
+            say("SKIPPED ncaamb %s: %s" % (gid, err))
+    say("ncaamb-odds: %d new odds files, %d requests" % (new, f.requests))
+
+
 def parse_seasons(s):
     a, _, b = s.partition("-")
     return list(range(int(a), int(b or a) + 1))
@@ -219,9 +371,10 @@ def parse_seasons(s):
 
 def main(argv=None, fetcher=None, say=print):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("what", choices=["soccer", "mlb", "nfl-weather"])
+    ap.add_argument("what", choices=["soccer", "mlb", "nfl-weather", "nhl", "nhl-odds", "ncaamb-odds"])
     ap.add_argument("--seasons", default="2022-2025")
     ap.add_argument("--since", type=int, default=2006)
+    ap.add_argument("--limit", type=int, default=2000, help="odds requests at most (nhl-odds, ncaamb-odds)")
     ap.add_argument("--cache", default=str(FS.CACHE))
     ap.add_argument("--research", default=str(FS.RESEARCH))
     a = ap.parse_args(argv)
@@ -230,6 +383,12 @@ def main(argv=None, fetcher=None, say=print):
         soccer(f, parse_seasons(a.seasons), say=say)
     elif a.what == "mlb":
         mlb(f, parse_seasons(a.seasons), say=say)
+    elif a.what == "nhl":
+        nhl(f, parse_seasons(a.seasons), say=say)
+    elif a.what == "nhl-odds":
+        nhl_odds(f, parse_seasons(a.seasons), a.limit, say=say)
+    elif a.what == "ncaamb-odds":
+        ncaamb_odds(f, ncaamb_ids(a.research), a.limit, say=say)
     else:
         games = Path(a.research) / "nfl" / "raw" / "games.csv"
         if not games.exists():

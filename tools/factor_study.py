@@ -877,6 +877,254 @@ def load_mlb_weather(cache):
     return out
 
 
+# ------------------------------------------------------------------ NHL and NCAAMB (issue #1313 follow-up)
+# Indoor sports: weather is not a factor (NHL outdoor classics are a handful of games; NCAAMB is always indoors), so it is
+# not tested. There is no coin toss. The "market" is ESPN's pre-game moneyline (consensus where it exists), a free source whose
+# coverage is partial (NHL: recent seasons only), so each sport runs twice: against an Elo on every game (not "beyond the
+# market"), and against the ESPN moneyline on the games that have one (the real test).
+NHL_TEAMS = {   # abbreviation: (lat, lon) of the arena city
+    "ANA": (33.81, -117.88), "ARI": (33.53, -112.26), "UTA": (40.77, -111.90), "BOS": (42.37, -71.06), "BUF": (42.88, -78.88),
+    "CGY": (51.04, -114.05), "CAR": (35.80, -78.72), "CHI": (41.88, -87.67), "COL": (39.75, -105.01), "CBJ": (39.97, -83.01),
+    "DAL": (32.79, -96.81), "DET": (42.34, -83.06), "EDM": (53.55, -113.50), "FLA": (26.16, -80.33), "LAK": (34.04, -118.27),
+    "MIN": (44.94, -93.10), "MTL": (45.50, -73.57), "NSH": (36.16, -86.78), "NJD": (40.73, -74.17), "NYI": (40.72, -73.59),
+    "NYR": (40.75, -73.99), "OTT": (45.30, -75.93), "PHI": (39.90, -75.17), "PIT": (40.44, -79.99), "SEA": (47.62, -122.35),
+    "SJS": (37.33, -121.90), "STL": (38.63, -90.20), "TBL": (27.94, -82.45), "TOR": (43.64, -79.38), "VAN": (49.28, -123.11),
+    "VGK": (36.10, -115.18), "WSH": (38.90, -77.02), "WPG": (49.89, -97.14), "ATL": (33.76, -84.40), "PHX": (33.53, -112.26)}
+ESPN_NHL_ALIAS = {"SJ": "SJS", "NJ": "NJD", "TB": "TBL", "LA": "LAK", "WAS": "WSH", "UTAH": "UTA", "VGS": "VGK", "LV": "VGK"}
+
+
+def devig_ml(h, a):
+    """Two-way American moneylines -> de-vigged home chance (None when a price is missing or nonsensical)."""
+    ph, pa = ml_prob(h), ml_prob(a)
+    if ph is None or pa is None or ph + pa < 0.9:
+        return None
+    return ph / (ph + pa)
+
+
+def espn_market(path):
+    """Home chance from a cached slim ESPN odds file: the consensus provider if present, else the first with both moneylines."""
+    try:
+        js = json.load(open(path))
+    except (OSError, ValueError):
+        return None, None
+    best = None
+    for o in js.get("odds", []):
+        p = devig_ml(o.get("home_ml"), o.get("away_ml"))
+        if p is None:
+            continue
+        if (o.get("provider") or "").lower() == "consensus":
+            return p, js
+        best = best if best is not None else p
+    return best, js
+
+
+def elo_p(elo, home, away, hfa):
+    return sigmoid((elo[home] - elo[away] + hfa) * math.log(10) / 400.0)
+
+
+def elo_update(elo, home, away, hfa, y, margin, k):
+    e = elo_p(elo, home, away, hfa)
+    mov = math.log(abs(margin) + 1) + 1.0
+    elo[home] += k * mov * (y - e)
+    elo[away] -= k * mov * (y - e)
+
+
+def local_hour_cells(c, hour, weekday):
+    if weekday >= 5:
+        c.add("weekend game")
+    if hour < 16:
+        c.add("afternoon start (before 4pm local)")
+    elif hour >= 21:
+        c.add("late start (9pm local or later)")
+
+
+def load_nhl(cache=None):
+    """NHL regular-season games from the cached NHL stats API schedule. Factors: rest, back-to-backs, 3-in-4, travel distance and
+    time-zone shift (from the previous game's arena), road-trip length, last result, start hour, weekday, month, neutral site.
+    Baseline rows: Elo on every game (NOT a market). Second set: the games that have an ESPN moneyline (the market)."""
+    from datetime import datetime, timedelta
+    cache = Path(cache or CACHE) / "nhl"
+    games = {}
+    for f in sorted(cache.glob("sched_*.json")) if cache.exists() else []:
+        try:
+            for g in json.load(open(f)):
+                if g.get("type") == 2 and g.get("state") in ("OFF", "FINAL") and g.get("hs") is not None and g.get("as") is not None \
+                        and g.get("hs") != g.get("as") and g.get("utc") and g.get("id"):
+                    games[g["id"]] = g
+        except (OSError, ValueError):
+            continue
+    ordered = sorted(games.values(), key=lambda g: g["utc"])
+    # ESPN odds joined by (Eastern date, home, away)
+    odds = {}
+    for f in cache.glob("espn_sb_*.json"):
+        d = f.name[len("espn_sb_"):-5]
+        try:
+            for e in json.load(open(f)):
+                h, a = ESPN_NHL_ALIAS.get(e["home"], e["home"]), ESPN_NHL_ALIAS.get(e["away"], e["away"])
+                odds[(d, h, a)] = e["id"]
+        except (OSError, ValueError, KeyError):
+            continue
+    elo, last, trip, lastres, recent = defaultdict(lambda: 1500.0), {}, defaultdict(int), {}, defaultdict(list)
+    rows, mrows = [], []
+    for g in ordered:
+        utc = datetime.strptime(g["utc"][:19], "%Y-%m-%dT%H:%M:%S")
+        try:
+            off = int(g["off"][:3]) + (int(g["off"][4:6]) * (1 if g["off"][0] != "-" else -1)) / 60.0
+        except (TypeError, ValueError, IndexError):
+            off = None
+        local = utc + timedelta(hours=off) if off is not None else None
+        day = (local or utc).strftime("%Y-%m-%d")
+        h, a = g["home"], g["away"]
+        p = elo_p(elo, h, a, 35.0)
+        c = set()
+        fav_cells(p, c)
+        for side, tm in (("home", h), ("away", a)):
+            prev = last.get(tm)
+            if prev:
+                pd_, pdt, poff, ploc = prev
+                dd = (utc - pdt).total_seconds() / 86400.0
+                if dd <= 1.3:
+                    c.add(side + " back-to-back")
+                if dd >= 3:
+                    c.add(side + " rested 3+ days")
+                n4 = sum(1 for t in recent[tm] if (utc - t).total_seconds() <= 4 * 86400)
+                if n4 >= 2:
+                    c.add(side + " 3rd game in 4 nights")
+                if side == "away" and ploc in NHL_TEAMS and h in NHL_TEAMS:
+                    mi = haversine_mi(NHL_TEAMS[ploc], NHL_TEAMS[h])
+                    if mi >= 1500:
+                        c.add("away team travelled 1500+ mi since last game")
+                    if poff is not None and off is not None and abs(off - poff) >= 2:
+                        c.add("away team crossed 2+ time zones since last game")
+                if side == "home" and ploc in NHL_TEAMS and h in NHL_TEAMS and haversine_mi(NHL_TEAMS[ploc], NHL_TEAMS[h]) >= 1500:
+                    c.add("home team just returned from a 1500+ mi trip")
+            lr = lastres.get(tm)
+            if lr is not None:
+                c.add(side + (" won last game" if lr else " lost last game"))
+        if trip[a] >= 3:
+            c.add("away team 4th+ game of a road trip")
+        if g.get("neutral"):
+            c.add("neutral site")
+        if local is not None:
+            local_hour_cells(c, local.hour, local.weekday())
+        m = int((local or utc).month)
+        if m in (10, 11):
+            c.add("Oct-Nov")
+        if m in (3, 4):
+            c.add("Mar-Apr")
+        if "home back-to-back" in c and "away back-to-back" not in c:
+            c.add("home B2B vs rested away")
+        if "away back-to-back" in c and "home back-to-back" not in c:
+            c.add("away B2B vs rested home")
+        y = 1 if g["hs"] > g["as"] else 0
+        season = int(g["utc"][:4]) if int(g["utc"][5:7]) >= 9 else int(g["utc"][:4]) - 1
+        rows.append({"d": day, "s": season, "y": y, "p": p, "c": c})
+        eid = odds.get((day if local is None else day, h, a)) or odds.get((et_day(g["utc"]), h, a))
+        if eid:
+            mp, _ = espn_market(cache / ("odds_%s.json" % eid))
+            if mp is not None:
+                mc = set(c)
+                for k in [x for x in mc if x.startswith(("home fav", "home dog", "pick-em"))]:
+                    mc.discard(k)
+                fav_cells(mp, mc)
+                mrows.append({"d": day, "s": season, "y": y, "p": mp, "c": mc})
+        elo_update(elo, h, a, 35.0, y, g["hs"] - g["as"], 4.0)
+        for side, tm in (("home", h), ("away", a)):
+            last[tm] = (day, utc, off, h)
+            recent[tm] = [t for t in recent[tm] if (utc - t).total_seconds() <= 4 * 86400] + [utc]
+            lastres[tm] = (y == 1) if side == "home" else (y == 0)
+        trip[h] = 0
+        trip[a] += 1
+    meta = {"source": "NHL stats API schedule/results; baseline is an Elo on every game, NOT a market", "market": False,
+            "alt_name": "ESPN pre-game moneyline (games that have one)", "alt_source": "ESPN pickcenter moneyline, consensus where present, two-way de-vigged"}
+    return rows, mrows, meta
+
+
+def et_day(utc):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    return datetime.strptime(utc[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+
+def load_ncaamb(research=None, cache=None):
+    """NCAAMB games from the research folder's mbb_games.parquet. Factors: rest and back-to-backs, neutral site, postseason,
+    month, ESPN tip hour (Eastern) and weekday, referee-crew foul tendency, pace. Baseline rows: Elo on every game (NOT a market).
+    Second set: the seeded random sample of games that have an ESPN consensus moneyline (the market)."""
+    import pandas as pd
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    research = Path(research or RESEARCH)
+    d = pd.read_parquet(research / "basketball" / "built" / "mbb_games.parquet")
+    d = d[d["home_win"].notna()].sort_values(["date", "game_id"])
+    ocache = Path(cache or CACHE) / "ncaamb"
+    cd_hi, cd_lo = d["crew_dev"].quantile(0.8), d["crew_dev"].quantile(0.2)
+    elo, last_season = defaultdict(lambda: 1500.0), {}
+    rows, mrows = [], []
+    for r in d.itertuples(index=False):
+        season = int(r.season)
+        for t in (r.home_id, r.away_id):
+            if last_season.get(t, season) != season:
+                elo[t] = 1500.0 + (elo[t] - 1500.0) * 0.7     # roster churn: pull toward the mean between seasons
+            last_season[t] = season
+        hfa = 0.0 if bool(r.neutral) else 90.0
+        p = elo_p(elo, r.home_id, r.away_id, hfa)
+        dt = str(r.date)[:10]
+        c = set()
+        fav_cells(p, c)
+        rh, ra = num(r.rest_h), num(r.rest_a)
+        if rh is not None and rh <= 1:
+            c.add("home back-to-back")
+        if ra is not None and ra <= 1:
+            c.add("away back-to-back")
+        if rh is not None and ra is not None:
+            if rh - ra >= 3:
+                c.add("home rest edge >=3d")
+            if ra - rh >= 3:
+                c.add("away rest edge >=3d")
+        if bool(r.neutral):
+            c.add("neutral site")
+        if bool(r.is_post):
+            c.add("postseason")
+        m = int(dt[5:7])
+        if m in (11, 12):
+            c.add("Nov-Dec")
+        if m in (2, 3):
+            c.add("Feb-Mar")
+        cdv = num(r.crew_dev)
+        if cdv is not None and cdv >= cd_hi:
+            c.add("crew calls many more fouls than average")
+        if cdv is not None and cdv <= cd_lo:
+            c.add("crew calls fewer fouls than average")
+        ph, pa = num(r.pace_prior_h), num(r.pace_prior_a)
+        if ph is not None and pa is not None and ph + pa >= 140:
+            c.add("both teams fast (pace prior)")
+        y = int(r.home_win)
+        rows.append({"d": dt, "s": season, "y": y, "p": p, "c": c})
+        op = ocache / ("odds_%d.json" % int(r.game_id))
+        if op.exists():
+            mp, js = espn_market(op)
+            if mp is not None:
+                mc = {x for x in c if not x.startswith(("home fav", "home dog", "pick-em"))}
+                fav_cells(mp, mc)
+                tip = (js or {}).get("date") or ""
+                try:
+                    et = datetime.strptime(tip, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York"))
+                    local_hour_cells(mc, et.hour, et.weekday())
+                    if et.hour >= 21:
+                        mc.discard("late start (9pm local or later)")
+                        mc.add("late tip (9pm Eastern or later)")
+                    if et.hour < 16:
+                        mc.discard("afternoon start (before 4pm local)")
+                        mc.add("afternoon tip (before 4pm Eastern)")
+                except ValueError:
+                    pass
+                mrows.append({"d": dt, "s": season, "y": y, "p": mp, "c": mc})
+        elo_update(elo, r.home_id, r.away_id, hfa, y, num(r.home_margin) or 0.0, 18.0)
+    meta = {"source": "ESPN game ids and results in mbb_games.parquet; baseline is an Elo on every game, NOT a market", "market": False,
+            "alt_name": "ESPN consensus moneyline (seeded random sample)", "alt_source": "ESPN pickcenter consensus moneyline, two-way de-vigged"}
+    return rows, mrows, meta
+
+
 # ------------------------------------------------------------------ report
 def render(name, meta, res):
     L = ["## " + name, "", "Market: " + str(meta.get("source", "?"))]
@@ -911,7 +1159,9 @@ def render(name, meta, res):
 
 
 NAMED = {"nfl": ("home recv 2H & fav>=55%", "home receives 2nd-half kickoff", "home fav>=55% & away recv 2H", "outdoor wind >=15mph", "outdoor <=32F"),
-         "nba": ("home back-to-back", "away back-to-back")}
+         "nba": ("home back-to-back", "away back-to-back"),
+         "nhl": ("home back-to-back", "away back-to-back", "home B2B vs rested away", "away B2B vs rested home"),
+         "ncaamb": ("home back-to-back", "away back-to-back", "neutral site")}
 
 
 def planted_rows(n=4000, effect=0.08, seed=1):
@@ -929,7 +1179,7 @@ def planted_rows(n=4000, effect=0.08, seed=1):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("sport", choices=["nfl", "nba", "soccer", "mlb", "all", "selftest"])
+    ap.add_argument("sport", choices=["nfl", "nba", "soccer", "mlb", "nhl", "ncaamb", "all", "selftest"])
     ap.add_argument("--kalshi", action="store_true", help="NFL: also run on the games with a Kalshi pre-game mid (small sample)")
     ap.add_argument("--research", default=None)
     ap.add_argument("--cache", default=None)
@@ -942,7 +1192,7 @@ def main(argv=None):
     if a.sport == "selftest":
         print(render("selftest (planted effect f3)", {"source": "synthetic"}, study(planted_rows(), nulls=8)))
         return 0
-    sports = ["nfl", "nba", "soccer", "mlb"] if a.sport == "all" else [a.sport]
+    sports = ["nfl", "nba", "soccer", "mlb", "nhl", "ncaamb"] if a.sport == "all" else [a.sport]
     allres = {}
     for sp in sports:
         try:
@@ -952,6 +1202,10 @@ def main(argv=None):
                 rows, krows, meta = load_nba(a.research)
             elif sp == "soccer":
                 rows, krows, meta = load_soccer(a.cache)
+            elif sp == "nhl":
+                rows, krows, meta = load_nhl(a.cache)
+            elif sp == "ncaamb":
+                rows, krows, meta = load_ncaamb(a.research, a.cache)
             else:
                 rows, krows, meta = load_mlb(a.cache)
         except (ImportError, OSError) as err:
@@ -963,7 +1217,8 @@ def main(argv=None):
         allres[sp] = {"meta": meta, "result": res}
         if krows:
             kres = study(krows, a.train_frac, a.nulls, 11, max(25, a.min_n // 2), not a.no_pairs, named=NAMED.get(sp, ()))
-            print(render(sp.upper() + " vs Kalshi pre-game mid (1h before kickoff)", {"source": "Kalshi 1-minute candles, mid of bid/ask"}, kres) + "\n")
+            print(render(sp.upper() + " vs " + meta.get("alt_name", "Kalshi pre-game mid (1h before kickoff)"),
+                         {"source": meta.get("alt_source", "Kalshi 1-minute candles, mid of bid/ask")}, kres) + "\n")
             allres[sp + "_kalshi"] = {"result": kres}
     if a.out:
         Path(a.out).write_text(json.dumps(allres, indent=1, default=str))

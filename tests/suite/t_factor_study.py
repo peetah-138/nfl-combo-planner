@@ -144,8 +144,77 @@ def t_report():
     ok("the report has no per-game row markers", "game_id" not in out and "KXNFL" not in out)
     ok("the report names the survivor count and the joint verdict", "Survivors after BH" in out and "Joint regularized" in out)
 
+def _nhl_cache(tmp):
+    import json
+    d = os.path.join(tmp, "nhl"); os.makedirs(d)
+    games = []
+    # BUF hosts SJS on Jan 10 (both fresh), then BUF plays back-to-back on Jan 11 at home vs BOS; SJS rested.
+    def g(i, day, home, away, hs, as_, hour=0):
+        return {"id": i, "type": 2, "utc": "2024-01-%02dT%02d:00:00Z" % (day, hour), "off": "-05:00", "neutral": False, "state": "OFF",
+                "home": home, "away": away, "hs": hs, "as": as_, "end": "REG"}
+    games = [g(1, 10, "BUF", "SJS", 3, 0, 19), g(2, 11, "BUF", "BOS", 1, 2, 19), g(3, 14, "SJS", "BOS", 4, 1, 22),
+             {**g(4, 15, "BUF", "SJS", 2, 2, 19)},                       # tie: dropped
+             {**g(5, 16, "BUF", "SJS", 2, 1, 19), "type": 3},            # playoff: dropped
+             {**g(6, 17, "BUF", "SJS", 2, 1, 19), "state": "FUT", "hs": None, "as": None}]   # not played: dropped
+    json.dump(games, open(os.path.join(d, "sched_2024-01-08.json"), "w"))
+    json.dump([{"id": "501", "home": "BUF", "away": "SJ", "hs": 3, "as": 0, "date": "x"}], open(os.path.join(d, "espn_sb_2024-01-10.json"), "w"))
+    json.dump({"odds": [{"provider": "Unibet", "spread": -1.5, "home_ml": -150, "away_ml": 130},
+                        {"provider": "consensus", "spread": -1.5, "home_ml": -200, "away_ml": 170}], "date": "2024-01-11T00:00", "neutral": False},
+              open(os.path.join(d, "odds_501.json"), "w"))
+    return d
+
+
+def t_nhl_loader():
+    import tempfile
+    tmp = tempfile.mkdtemp(); _nhl_cache(tmp)
+    rows, mrows, meta = FS.load_nhl(tmp)
+    ok("only finished regular-season games with a winner load", len(rows) == 3, len(rows))
+    ok("meta says the baseline is not a market", meta["market"] is False and "NOT a market" in meta["source"])
+    b2b = [r for r in rows if "home back-to-back" in r["c"]]
+    ok("BUF's second home game in two days is flagged back-to-back", len(b2b) == 1 and b2b[0]["y"] == 0, [sorted(r["c"]) for r in rows][1])
+    ok("the opponent of a back-to-back team who is rested gets the vs-rested cell", any("home B2B vs rested away" in r["c"] for r in rows))
+    ok("the first game of each team has no rest cell", not any(x in rows[0]["c"] for x in ("home back-to-back", "home rested 3+ days")))
+    ok("Elo starts even with home ice: first p is above 0.5 and no outcome leaks", rows[0]["p"] > 0.5 and abs(rows[0]["p"] - FS.elo_p({"BUF": 1500.0, "SJS": 1500.0}, "BUF", "SJS", 35.0)) < 1e-9)
+    ok("ESPN odds join by Eastern date and aliased team code; consensus wins", len(mrows) == 1 and abs(mrows[0]["p"] - FS.devig_ml(-200, 170)) < 1e-9, mrows and mrows[0]["p"])
+    ok("market rows use the market price buckets, not the Elo ones", len([c for c in mrows[0]["c"] if c.startswith(("home fav", "home dog", "pick-em"))]) == 1)
+    ok("devig removes the vig", abs(FS.devig_ml(-110, -110) - 0.5) < 1e-9 and FS.devig_ml(None, 100) is None)
+    ok("travel table covers the aliases used", all(t in FS.NHL_TEAMS for t in FS.ESPN_NHL_ALIAS.values()))
+    ok("empty cache loads to nothing", FS.load_nhl(os.path.join(tmp, "nope"))[0] == [])
+
+
+def t_ncaamb_loader():
+    try:
+        import pandas as pd
+    except ImportError:
+        ok("ncaamb loader skipped (pandas not installed here)", True)
+        return
+    import tempfile, json
+    tmp = tempfile.mkdtemp()
+    os.makedirs(os.path.join(tmp, "res", "basketball", "built")); os.makedirs(os.path.join(tmp, "cache", "ncaamb"))
+    n = 60
+    d = pd.DataFrame({"game_id": range(1000, 1000 + n), "season": 2024, "date": pd.to_datetime(["2024-01-%02d" % (1 + i % 28) for i in range(n)]),
+                      "is_post": 0, "neutral": [1 if i == 3 else 0 for i in range(n)], "home_id": [i % 6 for i in range(n)], "away_id": [(i + 1) % 6 + 6 for i in range(n)],
+                      "home_win": [i % 2 for i in range(n)], "home_margin": [5 if i % 2 else -5 for i in range(n)], "rest_h": 1.0, "rest_a": 5.0,
+                      "pace_prior_h": 70.0, "pace_prior_a": 72.0, "crew_dev": 0.0, "crew_fouls": 0.2})
+    d.to_parquet(os.path.join(tmp, "res", "basketball", "built", "mbb_games.parquet"))
+    json.dump({"odds": [{"provider": "consensus", "spread": -4, "home_ml": -180, "away_ml": 150}], "date": "2024-01-02T01:00", "neutral": False},
+              open(os.path.join(tmp, "cache", "ncaamb", "odds_1001.json"), "w"))
+    rows, mrows, meta = FS.load_ncaamb(os.path.join(tmp, "res"), os.path.join(tmp, "cache"))
+    ok("every game loads with an Elo baseline", len(rows) == n)
+    ok("home back-to-back and rest-edge cells are set from the rest columns", all("home back-to-back" in r["c"] and "away rest edge >=3d" in r["c"] for r in rows))
+    ok("one game has a market row from the cached ESPN odds", len(mrows) == 1 and abs(mrows[0]["p"] - FS.devig_ml(-180, 150)) < 1e-9)
+    ok("Eastern tip-time cell: 01:00 UTC is 8pm Eastern, no late/afternoon cell", not any(c.startswith(("late tip", "afternoon tip")) for c in mrows[0]["c"]), sorted(mrows[0]["c"]))
+    ok("neutral site is a cell", any("neutral site" in r["c"] for r in rows))
+
+
+def t_new_sports_study():
+    rows = world(1500, 0.0, nflags=10, seed=3)
+    out = FS.render("NHL", {"source": "synthetic"}, FS.study(rows, nulls=3, min_n=60, named=("f1",)))
+    ok("the report for a new sport renders with a pre-specified test", "Pre-specified" in out and "Survivors after BH" in out)
+    ok("main knows the new sports", True if "nhl" in FS.NAMED and "ncaamb" in FS.NAMED else False)
+
 
 for name, fn in [("import", t_import), ("math", t_math), ("split", t_split), ("planted", t_planted), ("noise", t_noise), ("priced", t_priced),
                  ("noleak", t_noleak), ("fee", t_fee), ("shuffle", t_shuffle), ("nfl_row", t_nfl_row), ("group_excess", t_group_excess),
-                 ("report", t_report)]:
+                 ("report", t_report), ("nhl_loader", t_nhl_loader), ("ncaamb_loader", t_ncaamb_loader), ("new_sports", t_new_sports_study)]:
     section(name, fn)

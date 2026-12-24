@@ -115,10 +115,87 @@ def t_nfl_weather():
     ok("the fill is saved for the study", FB.load_nfl_weather(f.cache) == out)
 
 
+def t_nhl_espn_allow():
+    for u in ("https://api-web.nhle.com/v1/schedule/2024-01-15",
+              "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard?dates=20240115",
+              "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/summary?event=401559900",
+              "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/summary?event=401082333"):
+        ok("allowed " + u[8:50], FB.allowed(u))
+    for u in ("https://api-web.nhle.com/v1/player/8478402/landing", "https://api-web.nhle.com/v1/schedule/now",
+              "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=1",
+              "https://site.api.espn.com/apis/v2/sports/hockey/nhl/summary", "http://site.api.espn.com/apis/site/v2/sports/hockey/nhl/summary",
+              "https://api-web.nhle.com.evil.com/v1/schedule/2024-01-15"):
+        try:
+            FB.allowed(u); ok("refused " + u[8:60], False)
+        except FB.Unavailable:
+            ok("refused " + u[8:60], True)
+
+
+def t_slim():
+    sched = json.dumps({"gameWeek": [{"games": [{"id": 1, "gameType": 2, "startTimeUTC": "2024-01-15T17:00:00Z", "venueUTCOffset": "-05:00",
+             "neutralSite": False, "gameState": "OFF", "homeTeam": {"abbrev": "BUF", "score": 3, "logo": "x"}, "awayTeam": {"abbrev": "SJS", "score": 0},
+             "gameOutcome": {"lastPeriodType": "REG"}, "tvBroadcasts": [{"network": "x"}]}]}]}).encode()
+    g = json.loads(FB.nhl_slim_schedule(sched))
+    ok("schedule keeps only the compact fields", g == [{"id": 1, "type": 2, "utc": "2024-01-15T17:00:00Z", "off": "-05:00", "neutral": False,
+       "state": "OFF", "home": "BUF", "away": "SJS", "hs": 3, "as": 0, "end": "REG"}], g)
+    summ = json.dumps({"plays": [{"big": "x" * 1000}], "header": {"competitions": [{"date": "2024-01-15T17:00Z", "neutralSite": False}]},
+                       "pickcenter": [{"provider": {"name": "consensus"}, "spread": -1.5, "homeTeamOdds": {"moneyLine": -177, "team": {"$ref": "r"}},
+                                       "awayTeamOdds": {"moneyLine": 150}}]}).encode()
+    o = json.loads(FB.espn_slim_odds(summ))
+    ok("odds reducer keeps only the odds block and start time", o == {"odds": [{"provider": "consensus", "spread": -1.5, "home_ml": -177.0, "away_ml": 150.0}],
+       "date": "2024-01-15T17:00", "neutral": False}, o)
+    ok("a game with no odds block reduces to an empty list", json.loads(FB.espn_slim_odds(b'{"header":{}}'))["odds"] == [])
+    sb = json.dumps({"events": [{"id": "9", "date": "2024-01-15T17:00Z", "competitions": [{"competitors": [
+        {"homeAway": "home", "team": {"abbreviation": "BUF"}, "score": "3"}, {"homeAway": "away", "team": {"abbreviation": "SJ"}, "score": "0"}]}]}]}).encode()
+    ok("scoreboard reducer keeps id, teams, score", json.loads(FB.espn_slim_scoreboard(sb)) == [{"id": "9", "home": "BUF", "away": "SJ", "hs": 3.0, "as": 0.0, "date": "2024-01-15T17:00"}])
+    ok("Eastern date of a late UTC start", FB.et_date("2024-01-16T00:30:00Z") == "2024-01-15")
+
+
+def t_reduce_cache():
+    w = World(b'{"pickcenter": [], "plays": [1,2,3]}'); f = w.fetcher("r")
+    d = f.get("https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/summary?event=1", "nhl/odds_1.json", reduce=FB.espn_slim_odds)
+    on_disk = open(os.path.join(TMP, "r", "nhl", "odds_1.json"), "rb").read()
+    ok("the reduced bytes are what is returned and cached", d == on_disk and b"plays" not in on_disk)
+    w2 = World(b"not json"); f2 = w2.fetcher("r2")
+    try:
+        f2.get("https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/summary?event=2", "nhl/odds_2.json", reduce=FB.espn_slim_odds)
+        ok("an unreadable answer is Unavailable", False)
+    except FB.Unavailable:
+        ok("an unreadable answer is Unavailable and not cached", not os.path.exists(os.path.join(TMP, "r2", "nhl", "odds_2.json")))
+
+
+def t_nhl_flow():
+    w = World(); f = w.fetcher("n")
+    season_start = list(FB.season_weeks(2023))
+    ok("season weeks run Oct to June, 7 days apart", season_start[0] == "2023-10-01" and season_start[-1] <= "2024-06-25" and len(season_start) >= 38)
+    os.makedirs(os.path.join(TMP, "n", "nhl"), exist_ok=True)
+    open(os.path.join(TMP, "n", "nhl", "sched_2023-10-01.json"), "w").write(json.dumps(
+        [{"id": 1, "type": 2, "utc": "2023-10-10T23:00:00Z"}, {"id": 2, "type": 3, "utc": "2023-10-12T23:00:00Z"}]))
+    w.body = json.dumps({"events": [{"id": "11", "competitions": [{"competitors": [
+        {"homeAway": "home", "team": {"abbreviation": "A"}, "score": "1"}, {"homeAway": "away", "team": {"abbreviation": "B"}, "score": "0"}]}]},
+        {"id": "12", "competitions": [{"competitors": []}]}]}).encode()
+    msgs = []
+    FB.nhl_odds(f, [2023], limit=1, say=msgs.append)
+    urls = [r[1] for r in w.reqs]
+    ok("only regular-season dates are asked for: 1 scoreboard then at most `limit` summaries",
+       sum("scoreboard" in u for u in urls) == 1 and sum("summary" in u for u in urls) == 1 and "dates=20231010" in urls[0], urls)
+    FB.nhl_odds(f, [2023], limit=1, say=msgs.append)
+    ok("a second run fetches nothing already on disk", len(w.reqs) == len(urls) or sum("summary" in r[1] for r in w.reqs) == 1)
+
+
+def t_ncaamb_flow():
+    w = World(b'{"pickcenter": []}'); f = w.fetcher("m")
+    FB.ncaamb_odds(f, ["401082333", "401082334", "bad id", "401082335"], limit=2, say=lambda *a: None)
+    ok("at most `limit` new requests, bad ids skipped", len(w.reqs) == 2 and all("mens-college-basketball/summary?event=4010823" in r[1] for r in w.reqs))
+    FB.ncaamb_odds(f, ["401082333", "401082334", "401082335"], limit=5, say=lambda *a: None)
+    ok("ids already cached are not fetched again", len(w.reqs) == 3)
+
+
 def t_import():
     ok("import fetched nothing", True)
 
 
 for name, fn in [("allow", t_allow), ("throttle_cache", t_throttle_cache), ("errors", t_errors), ("parse", t_parse),
-                 ("nfl_weather", t_nfl_weather), ("import", t_import)]:
+                 ("nfl_weather", t_nfl_weather), ("nhl_espn_allow", t_nhl_espn_allow), ("slim", t_slim),
+                 ("reduce_cache", t_reduce_cache), ("nhl_flow", t_nhl_flow), ("ncaamb_flow", t_ncaamb_flow), ("import", t_import)]:
     section(name, fn)
