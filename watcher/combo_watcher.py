@@ -95,14 +95,14 @@ def push(conf, msg, title="Combo planner", priority="default", topic=None, pause
             web_url = (base + (click or "/")) if base else (click or "/")
             web_push(web_title or title, web_msg or msg, url=web_url, tag=tag, urgent=urgent)
         except Exception as err:
-            log("web push skipped:", type(err).__name__, err)
+            log("web push skipped:", type(err).__name__)   # never the text: it can carry the push endpoint URL
     try:
         r = requests.post(f"{NTFY}/{topic or conf['topic']}", data=msg.encode("utf-8"), timeout=10, headers=headers)
         if not topic:
             PUSHLOG.update(at=time.time(), ok=r.ok, title=title, msg=msg[:120], code=r.status_code)
     except requests.RequestException as err:
-        log("push failed:", err)
-        PUSHLOG.update(at=time.time(), ok=False, title=title, msg=f"failed: {err}"[:120], code=0)
+        log("push failed:", type(err).__name__)    # never the text: requests errors include the URL, which holds the private topic
+        PUSHLOG.update(at=time.time(), ok=False, title=title, msg=f"failed: {type(err).__name__}", code=0)
 
 
 NO_NOTIFIER = {"on": False}     # set when a background loop runs with no notifier: its alerts are not sent (shown in Settings)
@@ -312,7 +312,7 @@ def send_report(conf, E):
                       timeout=15, headers={"Cache": "yes"})
         return st
     except Exception as err:
-        log("report skipped:", type(err).__name__, err)
+        log("report skipped:", type(err).__name__)   # never the text: it can include the topic URL
         return None
 
 
@@ -7267,6 +7267,7 @@ def hub_kalshi_send(E, req):
 
 HEARTBEAT_EVERY = 60            # seconds between beats (#1165)
 HEARTBEAT_TELL = 600            # one "still here" line per 10 minutes
+HEARTBEAT_PHONE_GAP = 1800      # at most one "Mac was away" phone push per 30 minutes
 HEARTBEAT_GAP = 180             # a beat this much later than due = the Mac was asleep, paused or cut off
 
 
@@ -7282,12 +7283,13 @@ def heartbeat_note(last_wall, now_wall, last_told, every=HEARTBEAT_EVERY, tell=H
     return None
 
 
-def heartbeat_loop(tell_phone=None):
+def heartbeat_loop(tell_phone=None, max_loops=None):
     """(#1165) Logs the sleep-gap and the periodic "still here" line. Writes only the log; it never raises and moves no money.
     `tell_phone` (optional) gets the sleep-gap line only, so the phone hears on wake that the Mac was away (an after-the-fact
     alert through the existing push; it cannot warn while the Mac is asleep, that is tools/check_air_reachable.py's job)."""
-    last, told = time.time(), 0.0
-    while True:
+    last, told, phoned, loops = time.time(), 0.0, None, 0
+    while max_loops is None or loops < max_loops:     # max_loops is for tests only
+        loops += 1
         time.sleep(HEARTBEAT_EVERY)
         try:
             now = time.time()
@@ -7295,7 +7297,8 @@ def heartbeat_loop(tell_phone=None):
             if msg:
                 told = now
                 log(msg)
-                if tell_phone and "asleep or paused" in msg:
+                if tell_phone and "asleep or paused" in msg and (phoned is None or now - phoned >= HEARTBEAT_PHONE_GAP):
+                    phoned = now
                     try:
                         tell_phone(msg.replace("heartbeat: ", "", 1).split(" (")[0])
                     except Exception:
