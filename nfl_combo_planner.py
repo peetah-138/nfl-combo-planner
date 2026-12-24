@@ -21750,14 +21750,27 @@ def maker_open(mode=None):
     return store_rows(q + (" and mode=?" if mode else ""), (mode,) if mode else ())
 
 
-def _maker_gone(order_id, err=None):
-    """True only when Kalshi says the order is no longer resting (canceled, executed, expired) or doesn't know it (404);
-    any other answer or an unreadable one is False (fails closed: the order is treated as still live)."""
+def _is_404(e):
+    """A structured 404 only: .status == 404 (KalshiRefused), or a hub-relayed plain error ending in "(404)". Never matches loose text."""
+    if e is None:
+        return False
+    if getattr(e, "status", None) == 404 and isinstance(e, RuntimeError):
+        return True
+    return type(e) is RuntimeError and re.search(r"\(404\)\s*$", str(e)) is not None
+
+
+def _maker_gone(order_id, err=None, n=1):
+    """(gone, filled): gone is True only when Kalshi says the order is no longer resting (canceled, executed, expired) or
+    answers a structured 404; anything else, or an unreadable answer, is (False, 0): treated as still live, fails closed."""
     try:
-        st, _ = _maker_status(order_id)
+        st, filled = _maker_status(order_id)
     except Exception as err2:
-        return "404" in str(err2) or "404" in str(err or "")
-    return st in ("executed", "canceled", "cancelled", "expired")
+        return (_is_404(err2) or _is_404(err)), 0
+    if st == "executed":
+        return True, filled or float(n or 1)                   # executed means it filled, even if the count is missing
+    if st in ("canceled", "cancelled", "expired"):
+        return True, filled
+    return False, 0
 
 
 def maker_cancel(row, why, log=print):
@@ -21766,8 +21779,12 @@ def maker_cancel(row, why, log=print):
             kalshi_send("DELETE", f"/portfolio/orders/{row['order_id']}", params={"market_ticker": row["ticker"]})
         except Exception as err:
             log("standing order cancel failed:", err)
-            if not _maker_gone(row["order_id"], err):          # #1404: still out there (or can't tell): it stays 'posted', counted
+            gone, got = _maker_gone(row["order_id"], err, row.get("n"))
+            if not gone:                                       # #1404: still out there (or can't tell): it stays 'posted', counted
                 return False                                   # everywhere, and the cancel is tried again next pass
+            if got and got > (row.get("filled") or 0):         # it filled before we got to it: keep that fill
+                store_x("update maker set filled=? where rowid=?", (got, row["rowid"]))
+                row = dict(row, filled=got)
     store_x("update maker set status=?, why=?, updated=? where rowid=?",    # a part-filled order keeps its fill
             ("filled" if (row.get("filled") or 0) > 0 else "cancelled", why, time.time(), row["rowid"]))
 

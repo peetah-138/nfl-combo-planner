@@ -128,9 +128,36 @@ def scenarios(E):
         E._maker_status = lambda oid: ("canceled", 0)             # but a status read that confirms it is gone clears it
         run()
         r["gone_confirmed_clears"] = status_of(E, T4)[0] == "cancelled"
+        E.store_x("delete from maker where ticker=?", (T4,)); rest(E, T4)
+        # a status read that fails with only the TEXT "404" in it (not a structured 404) is not "gone"
+        E._maker_status = lambda oid: (_ for _ in ()).throw(RuntimeError("proxy 404 page, order 4040 unknown, try later"))
+        run()
+        r["text_404_not_gone"] = status_of(E, T4)[0] == "posted"
+        E._maker_status = lambda oid: (_ for _ in ()).throw(E.KalshiRefused("not found", 404, "not_found"))
+        run()
+        r["structured_404_gone"] = status_of(E, T4)[0] == "cancelled"
+        rest_again = True
     finally:
         E.kalshi_send = keep
         E._maker_status = lambda oid: ("resting", 0)
+    # it filled before the cancel got there: that fill is kept, not recorded as cancelled
+    E.store_x("delete from maker where ticker=?", (T4,))
+    reset(E, err=E.CapUnknown("no read")); rest(E, T4)
+    E.kalshi_send = boom
+    E._maker_status = lambda oid: ("executed", 5.0)
+    try:
+        run()
+        row = E.store_rows("select status, filled from maker where ticker=?", (T4,))[0]
+        r["filled_before_cancel_kept"] = row["status"] == "filled" and row["filled"] == 5
+        E.store_x("delete from maker where ticker=?", (T4,)); rest(E, T4)
+        E._maker_status = lambda oid: ("executed", 0)
+        E.maker_cancel(E.maker_open()[0], "test", lambda *a: None)       # (maker_pass's own status branch reads first; go straight to the cancel)
+        row = E.store_rows("select status, filled from maker where ticker=?", (T4,))[0]
+        r["executed_no_count_is_filled"] = row["status"] == "filled" and row["filled"] > 0
+    finally:
+        E.kalshi_send = keep
+        E._maker_status = lambda oid: ("resting", 0)
+    E.store_x("delete from maker where ticker=?", (T4,))
     reset(E, two[:1]); rest(E, T4); run()
     r["clear_stays"] = status_of(E, T4)[0] == "posted" and not E.SENT
     # (2) an unreadable read ends the pass: killer_overlap is asked once, not once per candidate
@@ -166,4 +193,6 @@ mutant("own order counted against its game", 'who="standing order", memo=ov_memo
 mutant("unreadable bets leave the order", "if over:                                   # #1404:", "if over and not over.startswith(KILLER_OVERLAP_UNREAD):   # #1404:", ("unread_cancel",))
 mutant("no break on unreadable", "                    break                              # #1404", "                    continue                           # #1404", ("break_once",))
 mutant("exposure ignores the exclusion", "if exclude_maker is None or r[\"ticker\"] != exclude_maker]", "]", ("own_order_not_counted",))
-mutant("a failed DELETE still marks it cancelled", "            if not _maker_gone(row[\"order_id\"], err):", "            if False:", ("failed_delete_stays_posted",))
+mutant("a failed DELETE still marks it cancelled", "            if not gone:", "            if False:", ("failed_delete_stays_posted",))
+mutant("loose text 404 counts as gone", "return type(e) is RuntimeError and re.search", "return \"404\" in str(e) or type(e) is RuntimeError and re.search", ("text_404_not_gone",))
+mutant("a filled order recorded as cancelled", "            if got and got > (row.get(\"filled\") or 0):", "            if False:", ("filled_before_cancel_kept", "executed_no_count_is_filled"))
