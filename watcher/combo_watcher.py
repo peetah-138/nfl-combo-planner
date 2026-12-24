@@ -7300,7 +7300,7 @@ def heartbeat_loop(tell_phone=None, max_loops=None):
                 if tell_phone and "asleep or paused" in msg and (phoned is None or now - phoned >= HEARTBEAT_PHONE_GAP):
                     phoned = now
                     try:
-                        tell_phone(msg.replace("heartbeat: ", "", 1).split(" (")[0])
+                        tell_phone(msg.replace("heartbeat: the Mac", "The Mac", 1).split(" (")[0])
                     except Exception:
                         pass
             last = now

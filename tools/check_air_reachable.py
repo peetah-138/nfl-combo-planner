@@ -79,8 +79,8 @@ def save_state(path, st):
         with open(tmp, "w") as f:
             json.dump(st, f)
         os.replace(tmp, path)
-    except OSError:
-        pass
+    except OSError as err:
+        print(f"could not save the state file ({type(err).__name__}); the next run will not remember this answer", file=sys.stderr)
 
 
 def notify(msg, macos=False, ntfy_env=None):
@@ -115,6 +115,7 @@ def main(argv=None):
     ok, info = reachable(args.url)
     print(f"reachable ({info}s)" if ok else f"UNREACHABLE ({info})")
     if args.state:
+        args.state = os.path.expanduser(args.state)      # launchd leaves "~" literal, so the save would silently fail
         if args.watch:
             print("--state and --watch were both given; --watch is ignored (--state is for scheduled single checks)", file=sys.stderr)
         st, msg = step(load_state(args.state), ok, time.time(), max(1, args.fails))

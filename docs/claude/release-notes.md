@@ -4,7 +4,7 @@ _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in re
 
 ### Added in release 2026.12.23.214 (folded from docs/changes)
 
-In plain English: this release tightens the money guards around the overlap line and improves what the Live page shows.
+In plain English: this release tightens the money guards around the overlap line (the limit on how much you will have riding on one game) and improves what the Live page shows.
 
 - Money path, stricter only (all Opus-approved): the daily panel's auto-buy now respects the overlap line (#1396, issue #374). A standing buy order that is already resting is cancelled if its game reaches the overlap line, a failed cancel keeps the order counted until it is confirmed gone, and the panel's Add anyway no longer widens an earlier allowance (#1409, issue #1404).
 - Display only: the Live Today strip and Yesterday card show Combos, Singles and Combined net (#1403, issue #1397).

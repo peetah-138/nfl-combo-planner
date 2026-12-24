@@ -108,6 +108,9 @@ with sync_playwright() as pw:
     for want in ("+$7.84", "5</b> settled", "Combos", "+$12.34", "Singles", "\u2212$4.50", "Combined net"):
         if want not in html: bad(f"split Today strip is missing {want!r}")
     if html.count("Combined net") != 1 or html.count("+$7.84") != 2: bad("combined net shows in the headline and the last line")
+    if "2 won" in html or "1 lost" in html: bad("split strip: the won/lost breakdown is combos-only and must not sit beside the all-bets settled count")
+    if "3 bets" not in html or "2 bets" not in html: bad("split lines say how many bets each line has")
+    if "Singles" in pg.evaluate("netLines({combos:{pl:3,n:2},singles:{pl:0,n:0},net:3})"): bad("an empty $0.00 Singles bucket is hidden")
     pg.evaluate("document.getElementById('main').innerHTML=todayStrip(S.live,4)")
     if pg.evaluate("document.documentElement.scrollWidth > innerWidth + 1"): bad("split Today strip scrolls sideways at 390px")
     if "Combos" in pg.evaluate("todayStrip({today:{pl:1,won:1,cashed:0,lost:0},today_split:{combos:{pl:0,n:0},singles:{pl:0,n:0},net:0},fa_today:null},0)"): bad("nothing settled: no split lines")
