@@ -44,14 +44,29 @@ Every outside factor we could test, per sport. **Now** = the data is already in 
 
 ## NHL
 
-Cataloged only. We have no NHL price store and Kalshi NHL candle history is too thin to power a test, so no study was run.
+Studied against an Elo baseline only (issue #1313 follow-up). The one free price source (ESPN `pickcenter` moneylines) failed the overround check on all 88 games probed across 2022-2025 (the two sides summed to 0.81-0.89, which is not a real two-way pre-game line), so there is no usable NHL market and the run is explicitly "not beyond the market".
 
 | Factor | Status | Source | Years | Terms | Effort |
 |---|---|---|---|---|---|
-| Schedule, rest, back-to-backs, travel | New | NHL stats API `api-web.nhle.com` (unofficial, no key) | 2010- | personal use | S |
-| Starting goalie | New | same (boxscore) | 2010- | same | M |
+| Schedule, results, rest, back-to-back, 3rd game in 4 nights | Now | NHL stats API `api-web.nhle.com/v1/schedule/<date>` (unofficial, no key, 1 request per week) | fetched 2015-2025 | personal use | Done |
+| Travel (miles since last game, time zones crossed, road-trip length) | Now | same, with a 35-team arena coordinate table in `tools/factor_study.py` | same | same | Done |
+| Last result, local start hour, weekend, month, neutral site | Now | same | same | same | Done |
+| Weather | Not tested | Open-Meteo would work, but NHL is indoors (a handful of outdoor games a season), so it was deliberately skipped | | | n/a |
+| Coin toss | Not applicable | NHL has no toss with game-state consequences; back-to-back, rest and travel are the situational stand-ins | | | n/a |
+| Starting goalie | New | NHL API boxscore | 2010- | same | M |
 | Referees | New | NHL API game summary | 2010- | same | M |
-| Odds | New | none free | | | paid list |
+| Odds | New | ESPN summary `pickcenter` exists but is not a usable two-way price (see above); no free history otherwise | | | paid list |
+
+## NCAAMB
+
+| Factor | Status | Source | Years | Terms | Effort |
+|---|---|---|---|---|---|
+| Results, neutral site, postseason, rest days, pace prior, crew foul tendency | Now | `~/dev/research/basketball/built/mbb_games.parquet` (hoopR/ESPN-derived, 44,842 games, 2018-19 to 2025-26) | 2019-2026 | as built | Done |
+| Market | Now (sample only) | ESPN summary `pickcenter` consensus moneyline, a seeded random sample of games, kept only when the two sides sum to 1.00-1.12 and the provider is a sportsbook, not numberFire or TeamRankings projections. `pre_margin` in the parquet is a model proxy, not a market | 2019-2026 | `site.api.espn.com` unofficial, personal use | Done |
+| Eastern tip hour, weekend | Now (market sample only) | ESPN summary game time | same | same | Done |
+| Travel | New | needs a venue coordinate table for 360+ schools | | | M |
+| Weather | Not tested | NCAAMB is always indoors | | | n/a |
+| Coin toss | Not applicable | no toss | | | n/a |
 
 ## Soccer
 
@@ -67,7 +82,7 @@ Cataloged only. We have no NHL price store and Kalshi NHL candle history is too 
 
 | Need | Option | Why it matters |
 |---|---|---|
-| MLB, NHL, NBA historical odds | The Odds API historical plan (account, paid), SportsBookReview archives (scrape), Sportsdata.io | The only way to say "beyond the market" for MLB and NHL; today MLB is measured against Elo only |
+| MLB, NHL, NCAAMB, NBA historical odds | The Odds API historical plan (account, paid), SportsBookReview archives (scrape), Sportsdata.io | The only way to say "beyond the market" for MLB and NHL; today MLB is measured against Elo only |
 | NFL toss / deferral at scale | Sportradar or Sportsdata.io play feeds (paid) | Free scraping of pro-football-reference may breach its terms |
 | Injuries and lineups, all sports | Sportradar, Sportsdata.io, Rotowire feeds (paid) | Free history is patchy or scrape-only |
 | Line movement | The Odds API historical snapshots (paid) | No free history of opening-to-closing moves |

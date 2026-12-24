@@ -893,10 +893,14 @@ NHL_TEAMS = {   # abbreviation: (lat, lon) of the arena city
 ESPN_NHL_ALIAS = {"SJ": "SJS", "NJ": "NJD", "TB": "TBL", "LA": "LAK", "WAS": "WSH", "UTAH": "UTA", "VGS": "VGK", "LV": "VGK"}
 
 
+PROJECTION_SITES = ("numberfire", "teamrankings")
+
+
 def devig_ml(h, a):
-    """Two-way American moneylines -> de-vigged home chance (None when a price is missing or nonsensical)."""
+    """Two-way American moneylines -> de-vigged home chance (None when a price is missing or the overround is not 1.00 to 1.12:
+    a real two-way pre-game line; anything else is a stale, live or mixed snapshot)."""
     ph, pa = ml_prob(h), ml_prob(a)
-    if ph is None or pa is None or ph + pa < 0.9:
+    if ph is None or pa is None or ph + pa < 1.0 or ph + pa > 1.12:
         return None
     return ph / (ph + pa)
 
@@ -912,6 +916,8 @@ def espn_market(path):
         p = devig_ml(o.get("home_ml"), o.get("away_ml"))
         if p is None:
             continue
+        if (o.get("provider") or "").lower() in PROJECTION_SITES:
+            continue                                     # model projections, not a sportsbook
         if (o.get("provider") or "").lower() == "consensus":
             return p, js
         best = best if best is not None else p
@@ -1096,8 +1102,10 @@ def load_ncaamb(research=None, cache=None):
         if cdv is not None and cdv <= cd_lo:
             c.add("crew calls fewer fouls than average")
         ph, pa = num(r.pace_prior_h), num(r.pace_prior_a)
-        if ph is not None and pa is not None and ph + pa >= 140:
+        if ph is not None and pa is not None and ph + pa >= 300:     # about the top quarter of the file's pace sums
             c.add("both teams fast (pace prior)")
+        if ph is not None and pa is not None and ph + pa <= 276:      # about the bottom fifth
+            c.add("both teams slow (pace prior)")
         y = int(r.home_win)
         rows.append({"d": dt, "s": season, "y": y, "p": p, "c": c})
         op = ocache / ("odds_%d.json" % int(r.game_id))

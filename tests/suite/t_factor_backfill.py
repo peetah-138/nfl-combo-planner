@@ -180,7 +180,7 @@ def t_nhl_flow():
     ok("only regular-season dates are asked for: 1 scoreboard then at most `limit` summaries",
        sum("scoreboard" in u for u in urls) == 1 and sum("summary" in u for u in urls) == 1 and "dates=20231010" in urls[0], urls)
     FB.nhl_odds(f, [2023], limit=1, say=msgs.append)
-    ok("a second run fetches nothing already on disk", len(w.reqs) == len(urls) or sum("summary" in r[1] for r in w.reqs) == 1)
+    ok("a second run fetches nothing already on disk", len(w.reqs) == len(urls))
 
 
 def t_ncaamb_flow():
