@@ -49,7 +49,8 @@ def build(src, name):
             raise E.ACCT["bets_err"]
         return list(E.ACCT["bets"])
     E.cap_bets = cap_bets
-    E._positions_strict = lambda: []
+    E.POSREADS = [0]
+    E._positions_strict = lambda: E.POSREADS.__setitem__(0, E.POSREADS[0] + 1) or []
     return E
 
 
@@ -62,14 +63,14 @@ def reset(E, bets=(), err=None):
     E.ACCT_CACHE.update(at=NOW, value=(list(bets), 500.0, "test"))
     E._panel_table()
     E.store_x("delete from maker"); E.store_x("delete from killer")
-    E.SENT.clear(); E.POSTS.clear(); E.READS[0] = 0
+    E.SENT.clear(); E.POSTS.clear(); E.READS[0] = 0; E.POSREADS[0] = 0
     E._CAP_LOGGED.pop("maker_overlap", None); E._CAP_LOGGED.pop("maker_overlap_cancel", None)
 
 
-def rest(E, t, mode="on"):
+def rest(E, t, mode="on", fair=0.555, kick=None):
     E.store_x("insert into maker(ts,ticker,pick,mode,price,n,fair,status,order_id,filled,updated,kick) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-              (NOW, t, "Hawks" if t.startswith(G4) else "Bulls", mode, 0.50, 5, 0.555, "posted" if mode == "on" else "watching",
-               "o-" + t[-3:] if mode == "on" else None, 0, NOW, NOW + 6 * 3600))
+              (NOW, t, "Hawks" if t.startswith(G4) else "Bulls", mode, 0.50, 5, fair, "posted" if mode == "on" else "watching",
+               "o-" + t[-3:] if mode == "on" else None, 0, NOW, NOW + 6 * 3600 if kick is None else kick))
 
 
 def games():
@@ -156,6 +157,81 @@ def scenarios(E):
     finally:
         E.kalshi_send = keep
         E._maker_status = lambda oid: ("resting", 0)
+    # (hardening) fair moved + the DELETE fails + the status is unreadable + open bets readable: stays posted, nothing is posted for it
+    E.store_x("delete from maker where ticker=?", (T4,))
+    reset(E, two[:1]); rest(E, T4, fair=0.50)
+    down = lambda oid: (_ for _ in ()).throw(RuntimeError("network down"))
+    nf = lambda *a, **k: (_ for _ in ()).throw(E.KalshiRefused("not found", 404, "not_found"))
+    E.kalshi_send = boom
+    E._maker_status = down
+    try:
+        run()
+        r["moved_delete_fails_no_post"] = status_of(E, T4)[0] == "posted" and T4 not in E.POSTS
+        E.kalshi_send = nf                                       # DELETE says 404, but the status can't be read: not proof it is gone
+        run()
+        r["delete_404_status_unreadable_stays"] = status_of(E, T4)[0] == "posted" and T4 not in E.POSTS
+        E.kalshi_send = lambda *a, **k: (_ for _ in ()).throw(E.KalshiRefused("gone", 404, ""))
+        E._maker_status = lambda oid: (_ for _ in ()).throw(E.KalshiRefused("gone", 404, ""))
+        run()
+        r["bare_404_without_code_not_gone"] = status_of(E, T4)[0] == "posted"
+        E.kalshi_send = nf
+        E._maker_status = nf                                     # both say a structured not-found: it is gone
+        run()
+        r["delete_404_status_404_gone"] = status_of(E, T4)[0] == "cancelled"
+    finally:
+        E.kalshi_send = keep
+        E._maker_status = lambda oid: ("resting", 0)
+    # an executed order whose count is zero or missing is a fill (alert fires), never "cancelled"
+    reset(E, two[:1]); rest(E, T4)
+    told = []
+    E._maker_status = lambda oid: ("executed", 0)
+    try:
+        E.maker_pass(games(), SHARP, alert=lambda *a, **k: told.append(a), log=lambda *a: None)
+        row = E.store_rows("select status, filled from maker where ticker=?", (T4,))[0]
+        r["executed_zero_count_filled"] = row["status"] == "filled" and row["filled"] == 5 and bool(told)
+    finally:
+        E._maker_status = lambda oid: ("resting", 0)
+    # sweep: a posted order whose kick passed is read even when its ticker is no longer on screen
+    OFF = "KXNBAGAME-26NOV23ZZZYYY-ZZZ"
+    past = NOW - 600
+    reset(E, two[:1]); rest(E, OFF, kick=past)
+    E._maker_status = lambda oid: ("canceled", 0)
+    run()
+    r["sweep_canceled_recorded"] = status_of(E, OFF)[0] == "cancelled" and not any(m[0] == "DELETE" for m in E.SENT)
+    reset(E, two[:1]); rest(E, OFF, kick=past)
+    E._maker_status = lambda oid: ("executed", 3.0)
+    run()
+    row = E.store_rows("select status, filled from maker where ticker=?", (OFF,))[0]
+    r["sweep_executed_recorded"] = row["status"] == "filled" and row["filled"] == 3
+    reset(E, two[:1]); rest(E, OFF, kick=past)
+    E._maker_status = lambda oid: ("resting", 0)
+    run()
+    r["sweep_still_resting_cancelled"] = status_of(E, OFF)[0] == "cancelled" and any(m[0] == "DELETE" for m in E.SENT)
+    reset(E, two[:1]); rest(E, OFF, kick=past)
+    E.kalshi_send = boom
+    E._maker_status = down
+    try:
+        run()
+        r["sweep_unreadable_stays_posted"] = status_of(E, OFF)[0] == "posted"
+    finally:
+        E.kalshi_send = keep
+    reset(E, two[:1]); rest(E, OFF, kick=NOW + 3600)
+    E._maker_status = lambda oid: ("canceled", 0)
+    run()
+    r["sweep_leaves_future_kick"] = status_of(E, OFF)[0] == "posted"
+    E._maker_status = lambda oid: ("resting", 0)
+    # one read per pass: N resting orders = one read of the combos and one of the positions; the next pass reads again
+    reset(E, two[:1]); rest(E, T4); rest(E, T2); run()
+    r["one_read_for_n_orders"] = E.READS[0] == 1 and E.POSREADS[0] == 1 and status_of(E, T4)[0] == "posted" and status_of(E, T2)[0] == "posted"
+    run()
+    r["no_reuse_across_passes"] = E.READS[0] == 2 and E.POSREADS[0] == 2
+    # ...and re-read after the pass places an order
+    reset(E, two[:1]); run()
+    r["reread_after_post"] = len(E.POSTS) == 2 and E.READS[0] == 2 and E.POSREADS[0] == 2
+    # a remembered read older than POS_MEMO_SECS is read again
+    memo = {"pos": (time.time() - 10 * E.POS_MEMO_SECS, ["old"])}
+    r["stale_memo_reread"] = E._pass_read(memo, "pos", lambda: ["new"]) == ["new"] and E._pass_read(memo, "pos", lambda: ["x"]) == ["new"]
+    r["no_memo_reads_every_time"] = E._pass_read(None, "pos", lambda: 1) == 1
     E.store_x("delete from maker where ticker=?", (T4,))
     reset(E, two[:1]); rest(E, T4); run()
     r["clear_stays"] = status_of(E, T4)[0] == "posted" and not E.SENT
@@ -177,7 +253,8 @@ E0 = build(SRC, "real")
 res = scenarios(E0)
 for k in sorted(res):
     ok(k, res[k])
-assert all(res.values()) or True
+failed = [k for k, v in res.items() if not v]
+ok("every scenario passes on the real engine", not failed)
 
 
 def mutant(label, old, new, catches):
@@ -193,5 +270,11 @@ mutant("unreadable bets leave the order", "if over:                             
 mutant("no break on unreadable", "                    break                              # #1404", "                    continue                           # #1404", ("break_once",))
 mutant("exposure ignores the exclusion", "if exclude_maker is None or r[\"ticker\"] != exclude_maker]", "]", ("own_order_not_counted",))
 mutant("a failed DELETE still marks it cancelled", "            if not gone:", "            if False:", ("failed_delete_stays_posted",))
-mutant("loose text 404 counts as gone", "return type(e) is RuntimeError and re.search", "return \"404\" in str(e) or type(e) is RuntimeError and re.search", ("text_404_not_gone",))
+mutant("a 404 without the not-found code counts as gone", "            and str(getattr(e, \"code\", \"\") or \"\").lower() in NOT_FOUND_CODES)", "            )", ("bare_404_without_code_not_gone",))
+mutant("a failed DELETE's own 404 counts as proof", "        return _is_404(err2), 0", "        return (_is_404(err2) or _is_404(err)), 0", ("delete_404_status_unreadable_stays",))
+mutant("executed with no count is cancelled", "    got = filled or (float(row.get(\"n\") or 1) if st == \"executed\" else 0)", "    got = filled", ("executed_zero_count_filled",))
+mutant("no sweep of rows off screen", "if row[\"mode\"] == \"on\" and row.get(\"status\") == \"posted\" and row.get(\"order_id\") and 0 < (row.get(\"kick\") or 0) < now:", "if False:", ("sweep_canceled_recorded", "sweep_executed_recorded", "sweep_still_resting_cancelled"))
+mutant("the pass reads per order again", "    if hit and time.time() - hit[0] <= POS_MEMO_SECS:", "    if False:", ("one_read_for_n_orders",))
+mutant("the memo never goes stale", "    if hit and time.time() - hit[0] <= POS_MEMO_SECS:", "    if hit:", ("stale_memo_reread",))
+mutant("no re-read after a post", "                pass_reads_forget(ov_memo)              # an order went out", "                pass                                    # an order went out", ("reread_after_post",))
 mutant("a filled order recorded as cancelled", "            if got and got > (row.get(\"filled\") or 0):", "            if False:", ("filled_before_cancel_kept", "executed_no_count_is_filled"))

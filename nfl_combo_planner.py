@@ -21750,22 +21750,24 @@ def maker_open(mode=None):
     return store_rows(q + (" and mode=?" if mode else ""), (mode,) if mode else ())
 
 
+NOT_FOUND_CODES = ("not_found", "order_not_found")
+
+
 def _is_404(e):
-    """A structured 404 only: .status == 404 (KalshiRefused), or a hub-relayed plain error ending in "(404)". Never matches loose text."""
-    if e is None:
-        return False
-    if getattr(e, "status", None) == 404 and isinstance(e, RuntimeError):
-        return True
-    return type(e) is RuntimeError and re.search(r"\(404\)\s*$", str(e)) is not None
+    """Kalshi's structured "no such order" answer only: a KalshiRefused with .status == 404 AND a not-found code. A bare
+    404, a relayed plain error ending in "(404)" or loose text never counts (a proxy or gateway can 404 too)."""
+    return (isinstance(e, RuntimeError) and getattr(e, "status", None) == 404
+            and str(getattr(e, "code", "") or "").lower() in NOT_FOUND_CODES)
 
 
 def _maker_gone(order_id, err=None, n=1):
-    """(gone, filled): gone is True only when Kalshi says the order is no longer resting (canceled, executed, expired) or
-    answers a structured 404; anything else, or an unreadable answer, is (False, 0): treated as still live, fails closed."""
+    """(gone, filled): gone is True only when the STATUS READ says the order is no longer resting (canceled, executed,
+    expired) or answers a structured not-found; anything else, or an unreadable answer, is (False, 0): treated as still
+    live, fails closed. A failed DELETE's own 404 (`err`) is not proof: with the status unreadable the order stays posted."""
     try:
         st, filled = _maker_status(order_id)
     except Exception as err2:
-        return (_is_404(err2) or _is_404(err)), 0
+        return _is_404(err2), 0
     if st == "executed":
         return True, filled or float(n or 1)                   # executed means it filled, even if the count is missing
     if st in ("canceled", "cancelled", "expired"):
@@ -21852,6 +21854,29 @@ def maker_retry_pass(book_snap, alert=None, log=print):
     return maker_pass(games, book_snap, alert, log)
 
 
+def _maker_sync(row, pick, fair_now, now, alert, did):
+    """Read one real standing order's status and record it: a new fill is saved (and told), and an order Kalshi says is
+    over (executed, canceled, expired) is closed: "filled" when any of it filled, else "cancelled". An executed order
+    with a zero or missing count counts as filled in full (its size), never as cancelled. Returns True when it is over.
+    An unreadable status changes nothing (False)."""
+    try:
+        st, filled = _maker_status(row["order_id"])
+    except Exception:
+        st, filled = "", 0
+    got = filled or (float(row.get("n") or 1) if st == "executed" else 0)
+    if got > (row.get("filled") or 0):
+        store_x("update maker set filled=?, updated=? where rowid=?", (got, now, row["rowid"]))
+        if alert:
+            _alert(alert, f"✅ Standing order filled: {got:g} {pick} at {row['price'] * 100:.0f}¢ "
+                          f"(fair {fair_now:.0%}). Auto standing order.", "cash", "/")
+        did.append(f"filled {pick}")
+    if st in ("executed", "canceled", "cancelled", "expired"):
+        store_x("update maker set status=?, updated=? where rowid=?",
+                ("filled" if max(got, row.get("filled") or 0) > 0 else "cancelled", now, row["rowid"]))
+        return True
+    return False
+
+
 def maker_pass(games, book_snap, alert=None, log=print):
     """Keep standing buy orders a few cents under fair for the league on screen: post, re-price when the
     fair chance moves, cancel near game time or on news, and record fills. Watch mode only simulates."""
@@ -21868,6 +21893,9 @@ def maker_pass(games, book_snap, alert=None, log=print):
     for row in maker_open():
         x = sides.get(row["ticker"])
         if x is None:
+            if row["mode"] == "on" and row.get("status") == "posted" and row.get("order_id") and 0 < (row.get("kick") or 0) < now:
+                if not _maker_sync(row, row.get("pick") or row["ticker"], row["fair"], now, alert, did):   # its game started and it is
+                    maker_cancel(row, "game started", log)       # not on screen: read what Kalshi says, else cancel it (never counted forever)
             continue
         kick = row.get("kick") or 0
         fair_now = x.get("fair") or row["fair"]
@@ -21876,19 +21904,7 @@ def maker_pass(games, book_snap, alert=None, log=print):
         except Exception:
             fresh = False
         if row["mode"] == "on":
-            try:
-                st, filled = _maker_status(row["order_id"])
-            except Exception:
-                st, filled = "", 0
-            if filled > (row.get("filled") or 0):
-                store_x("update maker set filled=?, updated=? where rowid=?", (filled, now, row["rowid"]))
-                if alert:
-                    _alert(alert, f"✅ Standing order filled: {filled:g} {x['pick']} at {row['price'] * 100:.0f}¢ "
-                                  f"(fair {fair_now:.0%}). Auto standing order.", "cash", "/")
-                did.append(f"filled {x['pick']}")
-            if st in ("executed", "canceled", "cancelled", "expired"):
-                store_x("update maker set status=?, updated=? where rowid=?",
-                        ("filled" if (filled or 0) > 0 else "cancelled", now, row["rowid"]))
+            if _maker_sync(row, x["pick"], fair_now, now, alert, did):
                 continue
         else:                                          # watch: filled only if Kalshi's ask went a cent under our
             ask = x.get("p")                           # price (traded through it): touching it says nothing about
@@ -21979,6 +21995,7 @@ def maker_pass(games, book_snap, alert=None, log=print):
             try:
                 oid = _maker_post(x["ticker"], n, price, kick - MAKER["cancel_mins"] * 60)
                 status = "posted"
+                pass_reads_forget(ov_memo)              # an order went out: the next check reads the account again
             except Exception as err:
                 log("standing order not posted:", err)
                 continue
@@ -27185,7 +27202,8 @@ def panel_approve(ids=None, view="all", at=None, stakes=None):
 
 
 BALANCE_UNREAD_MSG = ("The Mac couldn't read your Kalshi balance, so this panel's bet sizes would be a guess. Nothing "
-                      "was approved or bought; it tries again on its own once the balance reads.")
+                      "was approved or bought. Nothing retries your Approve on its own: once the balance reads, pull to refresh and "
+                      "tap Approve again.")
 
 
 # A panel bet in one of these states is riding, being bought, or was turned down by Kalshi at buy time today: it's
@@ -27585,7 +27603,32 @@ def _positions_read():
     return pos
 
 
-def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=None):
+POS_MEMO_SECS = 45     # a pass's remembered positions / combo record are re-read when older than this (a long pass never leans on a stale read)
+
+
+def _pass_read(memo, key, read):
+    """One read per pass: `memo` is the dict a single pass keeps (never shared between passes). The first call reads and
+    remembers the answer; later calls in the same pass reuse it while it is POS_MEMO_SECS old or less. A read that raises
+    is not remembered here (the caller's memo["unread"] ends the pass's reads). Without a memo: a fresh read every time."""
+    if memo is None:
+        return read()
+    hit = memo.get(key)
+    if hit and time.time() - hit[0] <= POS_MEMO_SECS:
+        return hit[1]
+    val = read()
+    memo[key] = (time.time(), val)
+    return val
+
+
+def pass_reads_forget(memo):
+    """After a pass places an order (or may have), drop its remembered positions and combo record so the next check
+    reads them again. The failed-read flag stays."""
+    if memo is not None:
+        memo.pop("pos", None)
+        memo.pop("bets", None)
+
+
+def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=None, memo=None):
     """game_exposure for a killer deal, every source read strictly (raises when any can't be read): Kalshi's combos
     (cap_bets: fresh, or the last good read ≤ CAP_READ_AGE), every single/spread/total position (read now), today's
     panel, the standing orders out there (mode on, posted), and killer deals bought (or 'check', or still 'buying')
@@ -27593,9 +27636,9 @@ def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=No
     is left out, so the bet being checked never counts against its own game, and so are the other items still only
     `scheduled`: bets are bought one at a time, so each counts once it is buying, and the higher-ranked one goes first."""
     now = now or time.time()
-    bets = cap_bets(now)
+    bets = _pass_read(memo, "bets", lambda: cap_bets(now))
     singles = []
-    for p in _positions_strict():
+    for p in _pass_read(memo, "pos", _positions_strict):
         t = p.get("ticker") or p.get("market_ticker")
         if t and not is_combo(t) and abs(float(p.get("position_fp") or p.get("position") or 0)) > 0.005:
             singles.append({"t": t, "event": "", "cost": dollars(p, "market_exposure") or dollars(p, "total_traded"),
@@ -27645,7 +27688,8 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, al
     count. `memo`: a dict the caller keeps for one pass; once a read failed in it, the rest of that pass is treated as
     unreadable without reading again (only ever stricter). `allowed` ({game: [n, risk]}, the panel only): Pete's own Add
     anyway on this bet; that game passes while its open bets and dollars are no higher than that.
-    `exclude_maker` (#1404): a resting standing order's ticker; that order is not counted against its own game."""
+    `exclude_maker` (#1404): a resting standing order's ticker; that order is not counted against its own game.
+    `memo` also holds the pass's one read of the positions and the combo record (_pass_read), so a pass reads each once."""
     try:
         on, n_max, pct = overlap_settings()
     except Exception:
@@ -27660,6 +27704,8 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, al
             kw["exclude_panel_id"] = exclude_panel_id
         if exclude_maker is not None:
             kw["exclude_maker"] = exclude_maker
+        if memo is not None:
+            kw["memo"] = memo
         ex = killer_exposure(**kw)
         base = _overlap_base(strict=True)
         if base is None:
@@ -27723,7 +27769,7 @@ def panel_add(ids, view, stakes=None, allow=None):
         active = [c for c in cur["items"] if c.get("state") in ("scheduled", "buying", "bought", "check")]
         used, used_f = _busy_of(active)
         room = float(cur.get("budget") or CFG.get("panel_budget", PANEL["budget"])) - sum(c["stake"] for c in active)
-        added, skipped = [], []
+        added, skipped, added_games = [], [], set()
         mid_buy = set().union(*[games(i) for i in cur["items"] if i.get("state") == "buying"], set())
         for c in src["items"]:
             old = _item(cur, c["id"])
@@ -27770,12 +27816,13 @@ def panel_add(ids, view, stakes=None, allow=None):
             cur["items"].append(dict({k: v for k, v in c.items() if k != "buy_at"}, state="scheduled",
                                      origin="extra" if view == "extra" else "added"))   # for the profit scoreboard
             added.append(c["legs"][0]["pick"])
+            added_games |= games(c)
         msg["added"], msg["skipped"] = added, skipped
         waiting = [i for i in cur["items"] if i.get("state") == "scheduled"]
         for i in waiting:                                 # panel bets waiting together on a game (this tap's too) were seen
             for k, v in (i.get("over_ok") or {}).items():         # at the tap: whichever is bought first, the other still goes
-                if k not in allowed:                      # #1404: only the games THIS call's tap covers; a later add without a tap
-                    continue                              # (full auto, another view) never widens an earlier Add anyway
+                if k not in allowed or k not in added_games:   # #1404: only the games THIS call's tap covers AND this call added a
+                    continue                              # bet on; a later add without a tap (full auto, another view) never widens an earlier Add anyway
                 v[2] = sorted(set(v[2]) | {o["id"] for o in waiting if o["id"] != i["id"] and k in games(o)
                                            and not (len(o.get("legs") or []) == 1 and o["legs"][0].get("ticker") in held)})
         msg["in"] = {c["id"] for c in cur["items"] if c["id"] in ids and c.get("state") in PANEL_TRIED}
@@ -28498,6 +28545,7 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                 continue
             refusal_take()                                  # forget any older refusal on this thread
             unread_take()
+            pass_reads_forget(ov_memo)                      # an order may go out: the next bet's check reads the account again
             try:
                 ok, note, d = _buy_panel_bet(dict(c, **upd))
             except Exception as err:
