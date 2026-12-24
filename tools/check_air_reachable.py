@@ -89,14 +89,14 @@ def notify(msg, macos=False, ntfy_env=None):
         try:
             subprocess.run(["osascript", "-e", 'on run argv\ndisplay notification (item 1 of argv) with title "Combo Hub"\nend run', msg],
                            timeout=10, check=False)
-        except (OSError, subprocess.SubprocessError):
+        except Exception:
             pass
     topic = os.environ.get(ntfy_env or "") if ntfy_env else None
     if topic:
         try:
             req = urllib.request.Request("https://ntfy.sh/" + topic, data=msg.encode("utf-8"), headers={"Title": "Combo Hub", "Priority": "high"})
             urllib.request.urlopen(req, timeout=10).close()
-        except (urllib.error.URLError, OSError, ValueError):
+        except Exception:
             pass
 
 
@@ -115,6 +115,8 @@ def main(argv=None):
     ok, info = reachable(args.url)
     print(f"reachable ({info}s)" if ok else f"UNREACHABLE ({info})")
     if args.state:
+        if args.watch:
+            print("--state and --watch were both given; --watch is ignored (--state is for scheduled single checks)", file=sys.stderr)
         st, msg = step(load_state(args.state), ok, time.time(), max(1, args.fails))
         save_state(args.state, st)
         if msg:
