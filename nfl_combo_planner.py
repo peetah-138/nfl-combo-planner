@@ -27704,7 +27704,9 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, al
             kw["exclude_panel_id"] = exclude_panel_id
         if exclude_maker is not None:
             kw["exclude_maker"] = exclude_maker
-        ex = killer_exposure(memo=memo, **kw)
+        if memo is not None:
+            kw["memo"] = memo
+        ex = killer_exposure(**kw)
         base = _overlap_base(strict=True)
         if base is None:
             raise ValueError("no balance for the sizing base")

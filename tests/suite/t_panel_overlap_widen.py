@@ -104,5 +104,5 @@ def mutant(label, old, new, catches):
     ok("MUT " + label + " is caught", any(not got[c] for c in catches))
 
 
-mutant("later untapped add widens the list", "                if k not in allowed:                      # #1404", "                if False:                                 # #1404", ("A_list_not_widened", "A_one_tap_never_three"))
+mutant("later untapped add widens the list", "                if k not in allowed or k not in added_games:   # #1404", "                if False:                                 # #1404", ("A_list_not_widened", "A_one_tap_never_three"))
 mutant("baseline ignores the tap-time figures", "                if tap:\n", "                if False:\n", ("B_clamped_to_tap_time",))
