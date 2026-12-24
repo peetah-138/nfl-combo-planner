@@ -22238,7 +22238,7 @@ def opposite_side_refusal(ticker, side="yes"):
     return _opposing(ticker, side, held, "{want} was not bought.")
 
 
-UNREAD_BETS = "Couldn't check your open bets on this game yet; it will try again on its own."
+UNREAD_BETS = "Couldn't check your open bets on this game, so nothing was bought this time."
 
 
 def unread_take():

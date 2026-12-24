@@ -24,5 +24,5 @@ When the Air wakes, the watcher also sends a quiet "Mac was away" push (body: "T
 1. On the dev Mac: `python3 tools/check_air_reachable.py http://<air-tailscale-name>:8765`. "reachable" means the Air is fine and the problem is your phone (check its Tailscale is on).
 2. Unreachable: wake the Air (touch the keyboard). Check Tailscale says Connected; if not, click Connect.
 3. Still unreachable but the Air is awake: in Terminal on the Air, `tail -50 ~/combowatch/watcher.log` (look for "heartbeat:" lines; a gap line says how long it slept).
-4. Restart the watcher: run `launchctl kickstart -k gui/$(id -u)/com.combowatch.watcher` (or log out and back in). Only "Update the Mac now" in the app also restarts it, and that needs the app to load. Do not start a second copy.
+4. Restart the watcher: run `launchctl kickstart -k gui/$(id -u)/com.combowatch.watcher` (or log out and back in). If the app loads, "Update the Mac now" also restarts it. Do not start a second copy.
 5. After a restart, wait about a minute and reload the app. If it keeps failing, tell Claude what the log says (no keys or balances needed).
