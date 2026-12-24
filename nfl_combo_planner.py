@@ -21750,12 +21750,24 @@ def maker_open(mode=None):
     return store_rows(q + (" and mode=?" if mode else ""), (mode,) if mode else ())
 
 
+def _maker_gone(order_id, err=None):
+    """True only when Kalshi says the order is no longer resting (canceled, executed, expired) or doesn't know it (404);
+    any other answer or an unreadable one is False (fails closed: the order is treated as still live)."""
+    try:
+        st, _ = _maker_status(order_id)
+    except Exception as err2:
+        return "404" in str(err2) or "404" in str(err or "")
+    return st in ("executed", "canceled", "cancelled", "expired")
+
+
 def maker_cancel(row, why, log=print):
     if row["mode"] == "on" and row.get("order_id"):
         try:
             kalshi_send("DELETE", f"/portfolio/orders/{row['order_id']}", params={"market_ticker": row["ticker"]})
         except Exception as err:
             log("standing order cancel failed:", err)
+            if not _maker_gone(row["order_id"], err):          # #1404: still out there (or can't tell): it stays 'posted', counted
+                return False                                   # everywhere, and the cancel is tried again next pass
     store_x("update maker set status=?, why=?, updated=? where rowid=?",    # a part-filled order keeps its fill
             ("filled" if (row.get("filled") or 0) > 0 else "cancelled", why, time.time(), row["rowid"]))
 

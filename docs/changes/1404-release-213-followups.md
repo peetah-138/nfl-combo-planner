@@ -8,6 +8,10 @@ Money path (needs Opus review): the first three bullets.
   kill switch) for every real order still resting. A game at the overlap line, counting the game WITHOUT that order
   (`killer_exposure(exclude_maker=ticker)`), cancels it; open bets or balance unreadable cancels it too (fails closed). Only ever
   cancels: no buys, no sizing change. Switch off, watch (paper) orders and a clear game behave as before. Tests: `t_maker_resting_overlap.py`.
+- **A failed cancel keeps the order counted (security review).** `maker_cancel` marks a real order cancelled only when the DELETE worked, or
+  a status read confirms it is gone (canceled, executed, expired, or 404). Otherwise it stays `posted` (still counted by `maker_open`,
+  `killer_exposure` and the committed total) and the cancel is retried next pass, so nothing replaces it. Applies to every cancel reason.
+  Test: `failed_delete_stays_posted`, `gone_confirmed_clears` + mutant.
 - **`maker_pass` stops for the pass on an unreadable overlap read** (`break`, no per-candidate asking); the resting-order check and the
   posting check share one `ov_memo`. The log lines name the game.
 - **Panel Add anyway (review of #1396).** (A) the loop that adds waiting panel bets to an `over_ok` list only touches games covered by

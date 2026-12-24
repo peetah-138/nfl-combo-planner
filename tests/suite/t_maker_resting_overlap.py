@@ -114,6 +114,23 @@ def scenarios(E):
     r["unread_cancel"] = (status_of(E, T4)[0] == "cancelled" and status_of(E, T2)[0] == "cancelled" and not E.POSTS
                           and sum(1 for m in E.SENT if m[0] == "DELETE") == 2 and "check" in (status_of(E, T4)[1] or ""))
     r["unread_one_read"] = E.READS[0] == 1
+    # a DELETE that fails (Kalshi unreachable) must not mark the order cancelled: it stays posted (counted), nothing replaces it
+    reset(E, err=E.CapUnknown("no read")); rest(E, T4)
+    keep = E.kalshi_send
+
+    def boom(method, path, body=None, **k):
+        raise RuntimeError("network down")
+    E.kalshi_send = boom
+    E._maker_status = lambda oid: (_ for _ in ()).throw(RuntimeError("network down"))
+    try:
+        run()
+        r["failed_delete_stays_posted"] = status_of(E, T4)[0] == "posted" and not E.POSTS
+        E._maker_status = lambda oid: ("canceled", 0)             # but a status read that confirms it is gone clears it
+        run()
+        r["gone_confirmed_clears"] = status_of(E, T4)[0] == "cancelled"
+    finally:
+        E.kalshi_send = keep
+        E._maker_status = lambda oid: ("resting", 0)
     reset(E, two[:1]); rest(E, T4); run()
     r["clear_stays"] = status_of(E, T4)[0] == "posted" and not E.SENT
     # (2) an unreadable read ends the pass: killer_overlap is asked once, not once per candidate
@@ -149,3 +166,4 @@ mutant("own order counted against its game", 'who="standing order", memo=ov_memo
 mutant("unreadable bets leave the order", "if over:                                   # #1404:", "if over and not over.startswith(KILLER_OVERLAP_UNREAD):   # #1404:", ("unread_cancel",))
 mutant("no break on unreadable", "                    break                              # #1404", "                    continue                           # #1404", ("break_once",))
 mutant("exposure ignores the exclusion", "if exclude_maker is None or r[\"ticker\"] != exclude_maker]", "]", ("own_order_not_counted",))
+mutant("a failed DELETE still marks it cancelled", "            if not _maker_gone(row[\"order_id\"], err):", "            if False:", ("failed_delete_stays_posted",))
