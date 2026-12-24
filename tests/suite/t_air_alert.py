@@ -22,6 +22,15 @@ d = tempfile.mkdtemp(); p = os.path.join(d, "s.json")
 ok("missing state file reads as empty", C.load_state(p) == {})
 C.save_state(p, {"misses": 2}); ok("state round-trips", C.load_state(p) == {"misses": 2})
 open(p, "w").write("not json"); ok("bad state file reads as empty", C.load_state(p) == {})
+import subprocess
+hd = tempfile.mkdtemp()      # launchd leaves "~" literal: --state ~/x must land in HOME, not in a folder named "~"
+r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "check_air_reachable.py"), "http://127.0.0.1:1", "--state", "~/air_state.json"],
+                   env=dict(os.environ, HOME=hd), cwd=hd, capture_output=True, text=True, timeout=60)
+ok("--state with a ~ path is expanded and saved under HOME", os.path.exists(os.path.join(hd, "air_state.json")) and not os.path.exists(os.path.join(hd, "~")))
+eb = io.StringIO()
+with contextlib.redirect_stderr(eb):
+    C.save_state(os.path.join(hd, "no", "such", "dir", "s.json"), {"misses": 1})
+ok("a failed state save is said on stderr, type only", "FileNotFoundError" in eb.getvalue() and hd not in eb.getvalue())
 
 os.environ.pop("NOPE_TOPIC", None)
 try:
@@ -69,6 +78,7 @@ ok("a normal run logs 'watcher running' but never tells the phone", "watcher run
 
 calls = []
 run([E_, E_ + 3600, E_], calls.append)
+ok("the phone body starts with a capital: The Mac was asleep or paused", calls and calls[0].startswith("The Mac was asleep or paused for about"))
 ok("one sleep gap tells the phone exactly once", len(calls) == 1 and "asleep or paused" in calls[0] and "heartbeat:" not in calls[0])
 
 def boom(m):

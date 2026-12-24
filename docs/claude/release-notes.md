@@ -2,6 +2,93 @@
 
 _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in release" sections folded from docs/changes, newest folds at the top of this file. Includes the shared pool (pool-sharing) client and analysis, recorders and kill switches. Index: `CLAUDE.md`._
 
+### Added in release 2026.12.23.214 (folded from docs/changes)
+
+In plain English: this release tightens the money guards around the overlap line (the limit on how much you will have riding on one game) and improves what the Live page shows.
+
+- Money path, stricter only (all Opus-approved): the daily panel's auto-buy now respects the overlap line (#1396, issue #374). A standing buy order that is already resting is cancelled if its game reaches the overlap line, a failed cancel keeps the order counted until it is confirmed gone, and the panel's Add anyway no longer widens an earlier allowance (#1409, issue #1404).
+- Display only: the Live Today strip and Yesterday card show Combos, Singles and Combined net (#1403, issue #1397).
+- Measure and operations: an off-machine alert when the Air stops answering, a runbook, a review of account reads (proposal only), push logs that never carry the private topic, a rate-limited "Mac was away" push, and report tool fixes (#1408, #1410, #1165).
+
+No new kill switch and no new automatic money movement.
+
+#### The daily panel's auto-buy respects the overlap line (issue #374)
+
+**Section:** Build page / daily panel (docs/claude/daily-panel-and-pots.md)
+
+In real mode `panel_exec` asks `killer_overlap` (same switch and numbers as killer deals and standing orders) before it
+claims a bet. It can only skip or wait.
+
+- A game at the line: the bet is skipped, marked `overlap`, and stays out until the panel is stopped and rebuilt (not offered as an extra,
+  not added again, a fresh price says it still wouldn't buy), even if the other bets close later.
+- Pete's **Add anyway** on a panel extra is honoured: `panel_add` saves `over_ok` with that bet (what was open on the
+  game when the bet is added, plus the panel bets then waiting on it), and the buy goes through unless more has landed
+  since. The page's Add anyway list is per game and lasts until reload, so a tap on the Build board covers that game's
+  extra too. Full auto never gets it.
+- Other panel bets still only `scheduled` don't count, so of two on one game the first in line is bought first.
+- Open bets or balance unreadable: the bet waits (`hold: bets`). After 10 minutes one message a day says so
+  (`PANEL_UNREAD_AFTER`); if the game starts first, the skip gives that reason.
+
+Tests: `t_panel_overlap.py`.
+
+#### Release 213 review follow-ups (issue #1404)
+
+**Section:** Standing orders and the overlap guard (docs/claude/daily-panel-and-pots.md); report tools.
+
+Money path (needs Opus review): the first three bullets.
+
+- **A resting standing order is re-checked.** `maker_pass` asks `killer_overlap` (same Settings switch and numbers as before, no new
+  kill switch) for every real order still resting. A game at the overlap line, counting the game WITHOUT that order
+  (`killer_exposure(exclude_maker=ticker)`), cancels it; open bets or balance unreadable cancels it too (fails closed). Only ever
+  cancels: no buys, no sizing change. Switch off, watch (paper) orders and a clear game behave as before. Tests: `t_maker_resting_overlap.py`.
+- **A failed cancel keeps the order counted (security review).** `maker_cancel` marks a real order cancelled only when the DELETE worked, or
+  a status read confirms it is gone (canceled, executed, expired, or a STRUCTURED 404: `.status == 404`, or a relayed error ending "(404)"; text that merely contains "404" does not count). A confirmed-gone order keeps any fill it got first (status `filled`; `executed` counts as filled even with no count). Otherwise it stays `posted` (still counted by `maker_open`,
+  `killer_exposure` and the committed total) and the cancel is retried next pass, so nothing replaces it. Applies to every cancel reason.
+  Test: `failed_delete_stays_posted`, `gone_confirmed_clears` + mutant.
+- **`maker_pass` stops for the pass on an unreadable overlap read** (`break`, no per-candidate asking); the resting-order check and the
+  posting check share one `ov_memo`. The log lines name the game.
+- **Panel Add anyway (review of #1396).** (A) the loop that adds waiting panel bets to an `over_ok` list only touches games covered by
+  THIS call's tap, so a later add without a tap never widens an earlier allowance. (B) the saved baseline is clamped to the page's
+  tap-time figures (`KEY~n~risk`) when it sent them. Tests: `t_panel_overlap_widen.py`.
+- `tools/combo_suspect_report.py`: the standard error counts each distinct combo once (repeated quotes are not independent).
+- `tools/clv_scorecard.py`, `tools/exit_cap_report.py`: read-only DB URI via `pathlib.Path.as_uri()` + `?mode=ro`.
+- Wording: fresh-sale spring skip says "under what was paid"; the #1396 panel skip line names the game.
+
+Already done by #1396 (not repeated): the per-pass `memo` in `killer_overlap`, distinct-combo counts in the report.
+
+#### Live: yesterday and today net show combos, singles and combined
+
+**Section:** Live page (Today strip, Yesterday card). Issue #1397. Display only.
+
+- Today strip: its net used `day_money`, which counts combos only, so finished single-game bets (won, lost, sold early)
+  were left out. A new display function `single_day_money` reads them from the ledger (the same source Results uses) and the
+  Live answer gains `today_split` (Combos, Singles, Combined net). `day_money` and the `today` field are unchanged.
+- Yesterday card: it already added singles into one total but did not say so. `recap()` now also returns `split`, the same
+  bets as the old total, grouped by kind, so the lines add up to the headline.
+- Both print three lines: Combos, Singles, Combined net. Only settled money counts; open bets stay in the "open" count and
+  "still settling" wording. A panel single that is also in the ledger counts once. No order, size or gate reads any of this.
+- Tests: `tests/suite/t_net_split_combos_singles.py`, and the Today strip checks in `test_today_results.py`.
+
+#### Air reliability: off-machine alert, runbook, account-read review (issue #1165, #757, #1190, #1191)
+
+**Section:** Operations (the Air).
+
+- `tools/check_air_reachable.py` gains `--state FILE`, `--fails N` (default 3), `--notify-macos`, `--ntfy-env NAME`. For a scheduled run on another machine it alerts once when the Air stops answering (after N misses in a row) and once when it is back. `step()` is the pure decision. The ntfy topic is read from an environment variable only (never an argument, the state file or the repo); no new account, key or endpoint, and `/api/logs` and hub auth are untouched.
+- `heartbeat_loop(tell_phone)`: on a sleep-gap line the watcher also sends one low-priority push ("Mac was away") through the existing `push()` (no web push). After the fact only; the live warning is the checker. A failing push cannot stop the loop.
+- `docs/AIR_RUNBOOK.md`: disable sleep, Tailscale checks, restart steps, how to schedule the checker.
+- Tests: `t_air_alert.py`.
+
+**Account-read review (#757, #1190, #1191): proposal only, no change to account reads (needs Opus review before any).** Already in place: in-line retry with backoff and Retry-After (`read_with_retry`, #760), a shared cooldown after a surviving 429 (5 s doubling to 60 s, with jitter), single-flight and 30 s reuse for display reads (#1190), failure and read-count logging. Sizing and buying fail closed when the balance cannot be read, which is why #757 showed "balance couldn't be read". Possible follow-ups, none implemented: (1) share one account cache across the watcher's two engine copies (the #1190 follow-up; biggest cut in 429s); (2) page fills incrementally instead of re-reading all pages; (3) a longer last-good balance reuse for display only, never for sizing. Each touches the money-path read or its cache, so none is tiny and safe enough to do without review.
+
+#### Push errors no longer log the topic; "Mac was away" push is rate-limited
+
+**Section:** Watcher notifications and tools. No trading path.
+
+- `push()` (and the web-push and report skips) now log only the error type. A requests error text includes the ntfy URL, which holds the private topic. The "last push" record shown in Settings keeps only the error type too.
+- The heartbeat "Mac was away" phone push is sent at most once per 30 minutes (in memory; any failure is ignored). The log line is unchanged.
+- `tools/check_air_reachable.py`: `notify()` now catches any exception, matching its never-raises promise. Giving both `--state` and `--watch` prints a notice on stderr that `--watch` is ignored.
+- Tests: `tests/suite/t_air_alert.py` (heartbeat loop on a fake clock, 30-minute gap, raising notifier, no URL or topic in the log).
+
 ### Added in release 2026.12.22.213 (folded from docs/changes)
 
 In plain English: one small cleanup to the money code from release 212 (#1383: tidier bookkeeping for the live entry stop, a second look at the daily cap on a fresh-priced "smart sell more" sale, and the fresh sale's "under what was paid" line now uses Kalshi's per-order rounded fee, so each of these can only skip a sale, never add one), one new money guard (#1391: a standing buy order is no longer posted for a game that is already at the overlap line, or whose open bets cannot be read; stricter only), and a set of read-only reports and test fixes that move no money (CLV scorecard, capped profit line paper report, Smart Buy simulator calibration, combo sanity cap report, hedge scan review notes, flaky test fixes). No new kill switch, and no new automatic money movement beyond the existing gates.

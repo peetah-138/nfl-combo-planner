@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.22.213"
+VERSION = "2026.12.23.214"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -22238,7 +22238,7 @@ def opposite_side_refusal(ticker, side="yes"):
     return _opposing(ticker, side, held, "{want} was not bought.")
 
 
-UNREAD_BETS = "Couldn't check your open bets on this game, so nothing was bought. Try again in a minute."
+UNREAD_BETS = "Couldn't check your open bets on this game, so nothing was bought this time."
 
 
 def unread_take():
@@ -28180,7 +28180,7 @@ def panel_reprice(pid, paused=False, now=None):
     if c.get("overlap"):                              # #374: the panel won't buy it again today, whatever the price
         return {"ok": True, "id": pid, "kind": c.get("kind"), "would": False, "at": int(now or time.time()),
                 "stake": round(float(c.get("stake") or 0), 2), "verdict": "Still wouldn't buy",
-                "why": "This game was already at your overlap line, so the panel leaves this bet out today."}
+                "why": "You already have enough riding on this game (Settings › Money › Hold back games I already have bets on), so the panel leaves this bet out today."}
     held, words = hold_refusal("buy")
     if held:
         return {"ok": False, "msg": words}
@@ -28473,7 +28473,7 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                     continue
                 if over:                                  # the reason carries dollar figures: the card gets plain words only
                     _set_items(day, mode, {c["id"]: {"state": "skipped", "overlap": True,
-                                                     "note": "this game is already at your overlap line"}})
+                                                     "note": "You already have enough riding on this game (Settings › Money › Hold back games I already have bets on), so the panel leaves this bet out today."}})
                     log(f"panel: skipped {c['id']}, its game ({c.get('game') or (c.get('legs') or [{}])[0].get('game') or '?'}) is at the overlap line")
                     gname = c.get("game") or ((c.get("legs") or [{}])[0].get("game") or "")
                     out.append(f"⏭️ Panel: skipped {picks}: you already have enough on "
