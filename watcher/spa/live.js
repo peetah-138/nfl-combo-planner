@@ -187,7 +187,7 @@ function singlesLive(d){const all=d.singles||[];
  const ss=all.filter(x=>S.filter==='all'||S.filter==='done'?true:S.filter==='live'?x.state==='live':x.sport===S.filter);
  if(!all.length)return '';
  return `${foldHead('singles','Single bets &amp; spreads',all.length,'','margin-top:22px')}
- ${foldB('singles')}${ss.some(x=>x.worth!=null&&x.cost>0)?chgBar():''}<div class="tbl stbl"><div class="thead"><div>Bet</div><div>Game</div><div class="num">Paid</div><div class="num">Pays</div><div class="num">Chance</div><div class="num">Worth now</div><div></div></div>
+ ${foldB('singles')}${ss.some(x=>x.worth!=null&&x.cost>0)?chgBar():''}${ss.some(ssCan)?`<div class="ssnote">${SS_IDLE}</div>`:''}<div class="tbl stbl"><div class="thead"><div>Bet</div><div>Game</div><div class="num">Paid</div><div class="num">Pays</div><div class="num">Chance</div><div class="num">Worth now</div><div></div></div>
  ${ss.map(rowSingle).join('')||'<div class="empty" data-ic="🗒️"><b>Nothing here</b>No single bets or spreads in this view.</div>'}</div>
  ${foldE()}`;}
 const cents=x=>'$'+(+x).toFixed(2);   /* sell lines in cents: lm() rounds $12.70 up to "$13" (#371) */
