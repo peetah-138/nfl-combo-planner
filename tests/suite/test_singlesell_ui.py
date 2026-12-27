@@ -82,6 +82,9 @@ with sync_playwright() as pw:
         if n_sell[2] or n_px[2]:
             bad(f"{tag}: a settled bet shows a Sell button")
         pg.locator(".stbl").scroll_into_view_if_needed(); shot(pg, f"single_sell_cards_{tag}.png")
+        said = pg.evaluate("document.querySelector('.stbl').parentNode.innerText.split('Sell any time').length-1")
+        if said != 1:
+            bad(f"{tag}: 'Sell any time' must be said once for the list, not on every card ({said})")
         # Get new price: a fresh book read, the card's Worth now follows it
         pg.locator(f"[data-ssp='{T0}']").click()
         wait(pg, f"(document.querySelector(\"[data-key='s:{T0}'] .sacts\")||{{}}).innerText&&/15\\.13/.test(document.querySelector(\"[data-key='s:{T0}'] .sacts\").innerText)", 8)

@@ -7,9 +7,11 @@
    he holds); the sheet says so calmly. Nothing here sells by itself. */
 S.sellq=S.sellq||{};
 function ssAge(at){const s=Math.max(0,Math.round(Date.now()/1000-at));return s<5?'just now':s<60?s+'s ago':Math.round(s/60)+' min ago';}
-function ssActs(x){if(x.res||!(x.state==='live'||x.state==='pre'))return '';const p=S.sellq[x.t],busy=S.ssBusy&&S.ssBusy[x.t];
- const line=p?(p.ok?`Kalshi bid <b>${Math.round(p.bid*100)}¢</b> · sell now for <b>${m2(p.got)}</b> after the fee${p.thin?' · <span class="down">thin market</span>':''} · ${ssAge(p.at)}`:`<span class="down">${esc(p.msg||'No price right now.')}</span>`):'Sell any time: the price comes straight from Kalshi.';
- return `<div class="sacts" onclick="event.stopPropagation()"><span class="s">${line}</span>
+const SS_IDLE='Sell any time: the price comes straight from Kalshi.';   /* Live says it once for the list; a card's own line waits for a price */
+function ssCan(x){return !x.res&&(x.state==='live'||x.state==='pre');}
+function ssActs(x){if(!ssCan(x))return '';const p=S.sellq[x.t],busy=S.ssBusy&&S.ssBusy[x.t];
+ const line=p?(p.ok?`Kalshi bid <b>${Math.round(p.bid*100)}¢</b> · sell now for <b>${m2(p.got)}</b> after the fee${p.thin?' · <span class="down">thin market</span>':''} · ${ssAge(p.at)}`:`<span class="down">${esc(p.msg||'No price right now.')}</span>`):SS_IDLE;
+ return `<div class="sacts" onclick="event.stopPropagation()"><span class="s${p?'':' idle'}">${line}</span>
   <button class="btn ghost sm" data-ssp="${esc(x.t)}" ${busy?'disabled':''} onclick="event.stopPropagation();ssPrice(this.dataset.ssp,this)">${busy?'<span class="spin" aria-hidden="true"></span> Asking…':'Get new price'}</button>
   <button class="btn yes sm" data-sss="${esc(x.t)}" onclick="event.stopPropagation();ssOpen(this.dataset.sss)">Sell${p&&p.ok?' '+m2(p.got):''}</button></div>`;}
 function ssFind(t){const d=S.live||{};return (d.singles||[]).find(x=>x.t===t)||null;}

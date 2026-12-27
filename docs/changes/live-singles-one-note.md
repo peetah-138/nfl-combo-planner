@@ -1,0 +1,1 @@
+**Live, single bets:** "Sell any time: the price comes straight from Kalshi." is now one line under the "Single bets & spreads" heading instead of repeating on every card. A card shows its own line once it has a price. The game page is unchanged.
