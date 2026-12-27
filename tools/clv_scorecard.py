@@ -6,6 +6,8 @@ places an order, no other network call, nothing the app calls.
     python3 tools/clv_scorecard.py --db ~/combowatch/combo_history.db
     python3 tools/clv_scorecard.py --prod [--limit N]
     python3 tools/clv_scorecard.py --db FILE --json
+    python3 tools/clv_scorecard.py --prod --since 2026-12-19        # only bets from that day on (after a rule change)
+    python3 tools/clv_scorecard.py --prod --until 2026-12-18        # and the bets before it
 
 The question: do we buy at a better price than the market ends up at? CLV here is the market's closing price minus the price we
 paid, in cents per contract (positive = the market moved our way after we bought). It is the quickest honest read on "smarter =
@@ -22,6 +24,7 @@ build price; this one is cents-per-contract CLV against the price actually paid,
 and ends with a plain-English summary. It reuses that tool's league names and the same bucket cut-offs.
 """
 import argparse
+import datetime
 import importlib.util
 import json
 import math
@@ -243,18 +246,42 @@ def render(rep):
     return "\n".join(lines)
 
 
+def legs_sql(since=None, until=None):
+    """LEGS_SQL cut to the same days, so its row limit covers the same bets."""
+    w = _days("panel.day", since, until)
+    return LEGS_SQL.replace(" order by", "".join(" and " + c for c in w) + " order by")
+
+
+def _days(col, since, until):
+    return [f"{col} {op} '{datetime.date.fromisoformat(d).isoformat()}'" for op, d in ((">=", since), ("<=", until)) if d]
+
+
+def timing_sql(since=None, until=None):
+    """TIMING_SQL cut to the bet days asked for (both inclusive). Filtered in the query, so the row limit counts only those
+    days. The dates are re-written from parsed values, never pasted through."""
+    w = _days("day", since, until)
+    return TIMING_SQL.replace(" order by", " where " + " and ".join(w) + " order by") if w else TIMING_SQL
+
+
+def _day(text):
+    try:
+        return datetime.date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a date like 2026-12-19: {text!r}")
+
+
 def _query(con, sql):
     cur = con.execute(sql)
     cols = [c[0] for c in cur.description]
     return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
-def from_db(path):
+def from_db(path, since=None, until=None):
     con = sqlite3.connect(pathlib.Path(os.path.expanduser(path)).absolute().as_uri() + "?mode=ro", uri=True)
     try:
-        timing = _query(con, TIMING_SQL)
+        timing = _query(con, timing_sql(since, until))
         try:
-            legs = _query(con, LEGS_SQL)
+            legs = _query(con, legs_sql(since, until))
         except sqlite3.Error:
             legs = []
         return timing, legs
@@ -262,9 +289,9 @@ def from_db(path):
         con.close()
 
 
-def from_prod(limit=DEFAULT_LIMIT):
+def from_prod(limit=DEFAULT_LIMIT, since=None, until=None):
     out = []
-    for sql in (TIMING_SQL, LEGS_SQL):
+    for sql in (timing_sql(since, until), legs_sql(since, until)):
         p = subprocess.run([sys.executable, os.path.join(HERE, "read_prod_logs.py"), "--source", "db", "--sql", sql, "--json",
                             "--limit", str(limit)], capture_output=True, text=True, timeout=120)
         sys.stderr.write(p.stderr or "")                    # includes the "answer was cut short" warning
@@ -280,15 +307,19 @@ def main(argv=None):
     ap.add_argument("--prod", action="store_true", help="read through tools/read_prod_logs.py")
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--since", type=_day, help="only bets from this day on (YYYY-MM-DD, inclusive)")
+    ap.add_argument("--until", type=_day, help="only bets up to this day (YYYY-MM-DD, inclusive)")
     a = ap.parse_args(argv)
     if not a.db and not a.prod:
         ap.error("give --db FILE or --prod")
     try:
-        timing, legs = from_db(a.db) if a.db else from_prod(a.limit)
+        timing, legs = from_db(a.db, a.since, a.until) if a.db else from_prod(a.limit, a.since, a.until)
     except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError) as err:
         print(f"skipped: could not read the data ({type(err).__name__}: {err})")
         return 1
     rep = build(timing, legs)
+    if (a.since or a.until) and not a.json:
+        print(f"Only bets from {a.since or 'the start'} to {a.until or 'now'}.")
     print(json.dumps(rep, indent=1) if a.json else render(rep))
     return 0
 
