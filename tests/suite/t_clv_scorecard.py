@@ -124,3 +124,23 @@ odd = os.path.join(tempfile.mkdtemp(), "a b#c?d"); os.makedirs(odd)
 shutil.copy(DB, os.path.join(odd, "h.db"))
 ok("a path with a space, # and ? opens read-only", CS.from_db(os.path.join(odd, "h.db")) is not None)
 ok("the scorecard builds its URI with as_uri", "as_uri()" in open(os.path.join(REPO, "tools", "clv_scorecard.py")).read())
+
+# --since / --until: bet days, inclusive, filtered in the query
+w = sqlite3.connect(DB)
+w.execute("update timing_log set day='2026-12-10' where league='nhl'")
+w.execute("update timing_log set day='2026-12-19' where league!='nhl'")
+w.commit(); w.close()
+n_of = lambda **k: CS.build(*CS.from_db(DB, **k))["n"]
+ok("since and until are inclusive and split the bets", n_of(since="2026-12-19") == 51 and n_of(until="2026-12-10") == 40
+   and n_of(since="2026-12-10", until="2026-12-19") == 91 and n_of(since="2026-12-20") == 0)
+ok("no dates: the query is unchanged", CS.timing_sql() == CS.TIMING_SQL)
+try:
+    CS.timing_sql(since="x' or '1'='1"); bad_date = False
+except ValueError:
+    bad_date = True
+ok("a junk date never reaches the query", bad_date)
+w = sqlite3.connect(DB)
+w.execute("update panel set day='2026-12-19'")
+w.commit(); w.close()
+ok("the leg counts are cut to the same days", len(CS.from_db(DB, since="2026-12-19")[1]) == 91
+   and CS.from_db(DB, until="2026-12-18")[1] == [] and CS.legs_sql() == CS.LEGS_SQL)

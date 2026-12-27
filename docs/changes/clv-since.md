@@ -1,0 +1,1 @@
+**CLV scorecard by date** (`tools/clv_scorecard.py`, read only): `--since` and `--until` (both inclusive, `YYYY-MM-DD`) limit the report to the bets of those days, to compare before and after a rule change (release 211 went out 2026-12-18, so `--since 2026-12-19`). Nothing in the app changes.
