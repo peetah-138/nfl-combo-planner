@@ -23,8 +23,9 @@ It is also possible that no edge survives fees at this size; a professional woul
 
 ## Evidence
 
-- **In house (strongest, but small):** audit of 2026-12-11..18: all 45 settled Full auto combos cost more after fees than the
-  model chance, by 1.1 to 2.3c. Realized return -4% (2 legs), -18% (3+ legs). Average CLV for buys 6 to 24 h out: NHL
+- **In house (small; corrected 2026-12-28):** audit of 2026-12-11..18: all 45 settled Full auto combos cost more after fees
+  than the chance recorded when first seen, by 1.1 to 2.3c. That chance (`p_first`) is from Kalshi's own prices, not the
+  sportsbooks' (as first written here), so it shows the parlay's markup and fees, not that Kalshi's prices were wrong. Realized return -4% (2 legs), -18% (3+ legs). Average CLV for buys 6 to 24 h out: NHL
   -3.3 (n=14), NCAAMB -4.3 (n=12), NBA -8.1 (n=5). Release 211 added skip rules; whether they fixed it is not yet checked.
 - **Makers and takers** (Burgi, Deng, Whelan; working paper; medium confidence): on Kalshi 2021 to April 2025, takers
   averaged about -31% and makers about -10%, with cheap contracts winning less than their price. All categories, not
