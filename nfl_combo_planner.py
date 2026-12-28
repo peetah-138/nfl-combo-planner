@@ -30458,8 +30458,8 @@ def cell_skip_filter(items, now=None):
 
 # ---- (combo edge) Full auto's combo buys: a longshot floor, a calibrated after-fee edge bar and a de-burst. MONEY, skip-only.
 # Why: the week of 12-11..12-18 bought 25 of 46 pregame combos 6-24h before the start, in bursts a few seconds apart, and every one of the 45
-# settled combos paid more (fees in) than the book-fair chance it was bought on (p_first is the sharp books' devigged chance from attach_fair,
-# the cost is the ledger's cost + fees), so there was no edge after fees. The old bar (combo_cutoff, 95% of fair) accepts about -5% BEFORE fees.
+# settled combos paid more (fees in) than p_first (the chance from Kalshi's OWN prices when the watcher first saw the combo, not the sharp
+# books': the watcher runs attach_fair with an empty book; the cost is the ledger's cost + fees), so it paid the markup and fees over Kalshi. The old bar (combo_cutoff, 95% of fair) accepts about -5% BEFORE fees.
 # ONE kill switch `combo_edge_off` (default False; True, junk or an unreadable settings file = off = exactly the old behaviour):
 #  (a) longshot floor (from the 584-bet study: we lose by WHICH bets, about -42% on prices under 0.30): a combo priced under a floor (0.22 to start,
 #      springing between 0.15 and 0.30 on the decayed return of the cheap combos that settled, real, paper and lab) is left out.
