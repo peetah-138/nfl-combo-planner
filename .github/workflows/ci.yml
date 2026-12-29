@@ -63,7 +63,7 @@ jobs:
   engine:
     name: engine tests ${{ matrix.part }}/4
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30   # a shard passed 20 minutes as tests were added (split by count, not time)
     strategy:
       fail-fast: false
       matrix:
