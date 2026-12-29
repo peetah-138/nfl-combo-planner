@@ -1,0 +1,1 @@
+**Fix: waiting take-profit sells recorded no contract count**, so a bet that went on to win was saved as "holding would have paid $0". That made selling look better in the sale scorecard and in the sale records self-tuning reads. New fills record the count; old rows are repaired from the ask price, or marked unknown.

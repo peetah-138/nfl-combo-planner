@@ -38733,6 +38733,17 @@ def sale_import():
     return n
 
 
+def sale_pays_repair():
+    """Record-only repair. Resting take-profit fills were logged without a contract count, so a winner was saved as "holding
+    would have paid 0". The count is the sale money over the ask; where it can't be worked out, held is unknown. Safe to rerun."""
+    if STORE.get("sell_live"):
+        store_x("update sell_log set pays=round(offer/ask, 2) where result='sold' and \"by\"='resting' and coalesce(pays, 0)=0 "
+                "and ask > 0 and offer > 0")
+    store_x("update sell_log set held=round(pays*coalesce(frac, 1), 2) where result='sold' and \"by\"='resting' and outcome='won' "
+            "and pays > 0 and held=0")
+    store_x("update sell_log set held=null where result='sold' and outcome='won' and coalesce(pays, 0)=0 and held=0")
+
+
 def sale_outcomes(now=None, every=600):
     """Follows sold bets until their games are over and records what holding would have paid (#115): Kalshi's public
     market result, one batched read for at most 200 markets, every 10 minutes. No key, nothing bought or sold.
@@ -38745,6 +38756,7 @@ def sale_outcomes(now=None, every=600):
     SALE_OUT["at"] = now
     _ledger_table()
     sale_import()
+    sale_pays_repair()
     since = now - SALE_FOLLOW_DAYS * 86400
     a = store_rows("select rowid as id, ticker, side, pays, frac from sell_log where result='sold' and outcome is null "
                    "and ts > ? and ts < ?  order by ts", (since, now - 600))
@@ -38772,6 +38784,8 @@ def sale_outcomes(now=None, every=600):
         if got:
             won = got == (r["side"] or "yes")
             held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
+            if won and not r["pays"]:
+                held = None                        # a win with no recorded contracts is unknown, never "holding paid nothing"
             store_x("update sell_log set outcome=?, held=?, done=? where rowid=?",
                     ("void" if got == "void" else "won" if won else "lost", None if got == "void" else held, now, r["id"]))
             n += 1
@@ -65755,7 +65769,7 @@ def rts_finish(coid, status, filled, now, note=""):
             RTS_ST["logged"][coid] = float(filled)
             ce = float(tr.get("cost_each") or 0)
             log_decision({"ticker": tk, "result": "sold", "why": "a waiting take-profit sell filled on Kalshi", "kind": "single", "side": "yes",
-                          "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
+                          "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "pays": round(delta, 2), "frac": 1.0, "by": "resting", "ask": price,
                           **({"price_unknown": True} if price <= 0 else {})})     # unknown price: still a "sold" row, so the daily cap counts it
             rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
             RTS_ST.setdefault("fill_at", {})[tk] = now                    # the positions read can lag a fill: no new ask on this market until it has caught up
@@ -66157,7 +66171,8 @@ def rts_probe(now, d):
                 rts_mut(lambda dd: dd["probe"].update(state="done", status=st))
                 if fl:                                                      # it filled at the far price: a sale, counted like any other
                     log_decision({"ticker": tk, "result": "sold", "why": "the combo test sell filled", "kind": "combo", "side": "yes",
-                                  "offer": round(RTS["probe_price"] * fl, 4), "cost": round(p["cost"] / p["n"] * fl, 4), "frac": 1.0, "by": "resting"})
+                                  "offer": round(RTS["probe_price"] * fl, 4), "cost": round(p["cost"] / p["n"] * fl, 4), "pays": round(fl, 2),
+                                  "frac": 1.0, "by": "resting"})
             except Exception as err:
                 rts_err("probe-cancel")
                 rts_probe_row(tk, "cancel", ok=False, status=getattr(err, "status", None), code=getattr(err, "code", ""),
