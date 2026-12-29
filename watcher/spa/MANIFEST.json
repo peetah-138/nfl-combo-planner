@@ -49,6 +49,7 @@
     "ticker.css",
     "phone_game.css",
     "logos.css",
+    "motion11.css",
     "motion10.css",
     "delight.css"
   ],
@@ -105,6 +106,7 @@
     "cheer.js",
     "spectacular.js",
     "friend_wizard.js",
+    "motion11.js",
     "motion10.js",
     "delight.js",
     "boot.js"

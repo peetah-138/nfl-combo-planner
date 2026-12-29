@@ -1,0 +1,12 @@
+/* Motion 11 (display only). Search expand: the settings search makes room for Cancel while you type. Velocity tilt: see motion11.js. */
+.ssearch input#sq{transition:width .26s var(--spring)}
+.ssearch .scancel{position:absolute;right:0;top:0;bottom:0;width:66px;border:0;background:none;color:var(--acc);font:600 15px/1 inherit;cursor:pointer;
+ opacity:0;visibility:hidden;transform:translateX(14px);pointer-events:none;transition:opacity .18s var(--ease),transform .26s var(--spring)}
+.ssearch:focus-within input#sq{width:calc(100% - 72px)}
+.ssearch:focus-within .scancel{opacity:1;visibility:visible;transform:none;pointer-events:auto}
+.ssearch:focus-within .sclr{right:74px}
+.ssearch:focus-within svg{color:var(--acc)}
+#shcimg{animation-fill-mode:backwards;touch-action:pan-y;transition:transform .5s var(--spring);will-change:transform}
+#shcimg.m11drag{transition:none}
+@media (prefers-reduced-motion:reduce){.ssearch input#sq,.ssearch .scancel,#shcimg{transition:none}}
+:root[data-motion=off] .ssearch input#sq,:root[data-motion=off] .ssearch .scancel,:root[data-motion=off] #shcimg{transition:none}
