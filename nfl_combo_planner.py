@@ -65773,7 +65773,7 @@ def rts_finish(coid, status, filled, now, note=""):
         if delta > 1e-9 and float(filled) > seen + 1e-9:
             RTS_ST["logged"][coid] = float(filled)
             ce = float(tr.get("cost_each") or 0)
-            log_decision({"ticker": tk, "result": "sold", "why": RESTING_WHYS[0], "kind": "single", "side": "yes",
+            log_decision({"ticker": tk, "result": "sold", "why": "a waiting take-profit sell filled on Kalshi", "kind": "single", "side": "yes",
                           "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
                           **({"pays": round(delta, 2)} if price > 0 else {"price_unknown": True})})     # unknown price: still a "sold" row, so the daily cap counts it
             rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
@@ -66175,7 +66175,7 @@ def rts_probe(now, d):
                 rts_probe_row(tk, "cancel", ok=st in ("canceled", "cancelled", "executed"), status=200, oid=oid, fill=fl, message=st)
                 rts_mut(lambda dd: dd["probe"].update(state="done", status=st))
                 if fl:                                                      # it filled at the far price: a sale, counted like any other
-                    log_decision({"ticker": tk, "result": "sold", "why": RESTING_WHYS[1], "kind": "combo", "side": "yes",
+                    log_decision({"ticker": tk, "result": "sold", "why": "the combo test sell filled", "kind": "combo", "side": "yes",
                                   "offer": round(RTS["probe_price"] * fl, 4), "cost": round(p["cost"] / p["n"] * fl, 4), "pays": round(fl, 2),
                                   "frac": 1.0, "by": "resting"})
             except Exception as err:
