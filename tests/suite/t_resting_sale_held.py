@@ -41,4 +41,5 @@ g2 = E.store_rows("select pays, held, why, offer, frac from sell_log where ticke
 ok("a row written the real way is repaired", g2 and g2[0]["pays"] == 10 and g2[0]["held"] == 10, g2)
 ok("the loss-cut hold-back still ignores these rows", E._lcs_sale_per(g2[0]) is None
    and E._lcs_sale_per(dict(g2[0], why="profit")) is not None)
+src = open("wahome/engine.py", encoding="utf-8").read()
 ok("the writers use the reasons the repair looks for", all(f'"why": "{w}"' in src for w in E.RESTING_WHYS))
