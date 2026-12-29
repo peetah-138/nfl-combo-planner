@@ -16,7 +16,7 @@ SHOTS = os.environ.get("SHOTS") or ""
 with sync_playwright() as p:
     br = p.chromium.launch()
     for name, kw in (("phone", dict(viewport={"width": 390, "height": 844}, has_touch=True)), ("desktop", dict(viewport={"width": 1280, "height": 860}))):
-        pg = br.new_context(color_scheme="dark", **kw).new_page(); errs = []
+        pg = br.new_context(color_scheme="dark", reduced_motion="no-preference", **kw).new_page(); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
         upwait.open_app(pg, B, "settings")
         pg.wait_for_selector("#sq")
@@ -41,6 +41,10 @@ with sync_playwright() as p:
         tilted = pg.evaluate("document.getElementById('shcimg').style.transform")
         pg.mouse.up()
         ok(name + ": the card leans, then springs back", "rotateY(" in tilted and pg.evaluate("document.getElementById('shcimg').style.transform") == "", tilted)
+        pg.evaluate("document.documentElement.dataset.motion='off'")
+        pg.mouse.move(box["x"] + 30, box["y"] + 100); pg.mouse.down(); pg.mouse.move(box["x"] + 200, box["y"] + 100, steps=4)
+        ok(name + ": motion off, no lean", pg.evaluate("document.getElementById('shcimg').style.transform") == "")
+        pg.mouse.up()
         ok(name + ": no errors, no sideways scroll", not errs and pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), errs)
     br.close()
 os._exit(0)
