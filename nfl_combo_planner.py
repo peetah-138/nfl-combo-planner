@@ -38317,6 +38317,9 @@ def ticker_game_of(t):
     return parts[1] if len(parts) >= 2 else ""
 
 
+# the sale log's reasons for a waiting take-profit fill (the log's `by` holds the device, so these are how such rows are known)
+RESTING_WHYS = ("a waiting take-profit sell filled on Kalshi", "the combo test sell filled")
+
 def _tk_sale_row(r):
     res, why, by = str(r.get("result") or ""), str(r.get("why") or "").lower(), str(r.get("by") or "").lower()
     t = r.get("ticker") or ""
@@ -38734,13 +38737,13 @@ def sale_import():
 
 
 def sale_pays_repair():
-    """Record-only repair. Resting take-profit fills were logged without a contract count, so a winner was saved as "holding
+    """Record-only repair. Waiting take-profit fills were logged without a contract count, so a winner was saved as "holding
     would have paid 0". The count is the sale money over the ask; where it can't be worked out, held is unknown. Safe to rerun."""
     if STORE.get("sell_live"):
-        store_x("update sell_log set pays=round(offer/ask, 2) where result='sold' and \"by\"='resting' and coalesce(pays, 0)=0 "
-                "and ask > 0 and offer > 0")
-    store_x("update sell_log set held=round(pays*coalesce(frac, 1), 2) where result='sold' and \"by\"='resting' and outcome='won' "
-            "and pays > 0 and held=0")
+        store_x("update sell_log set pays=round(offer/ask, 2) where result='sold' and why in (?, ?) and coalesce(pays, 0)=0 "
+                "and ask > 0 and offer > 0", RESTING_WHYS)
+    store_x("update sell_log set held=round(pays*coalesce(frac, 1), 2) where result='sold' and why in (?, ?) and outcome='won' "
+            "and pays > 0 and (held is null or held=0)", RESTING_WHYS)
     store_x("update sell_log set held=null where result='sold' and outcome='won' and coalesce(pays, 0)=0 and held=0")
 
 
@@ -39127,7 +39130,7 @@ def sell_scorecard(rows=None, now=None):
             p["why"] = s["why"] or p["why"]
             for k in ("offer", "pays_frac"):
                 p[k] += s[k] if k == "offer" else (s["pays"] or 0) * (s["frac"] or 1.0)
-            p["held"] = None if p["held"] is None or s.get("outcome") in (None, "void") else p["held"] + (s["held"] or 0)
+            p["held"] = None if p["held"] is None or s.get("outcome") in (None, "void") or s["held"] is None else p["held"] + s["held"]
         else:
             per[t] = dict(s, offer=s["offer"] or 0, pays_frac=(s["pays"] or 0) * (s["frac"] or 1.0),
                           held=s["held"] if s.get("outcome") not in (None, "void") else None)
@@ -48430,6 +48433,8 @@ def _ecg_league_of(tickers):
 def _lcs_sale_per(r):
     """What a logged sale got per contract of payout, after fees (the same footing as the sale bar), or None."""
     try:
+        if r.get("why") in RESTING_WHYS:       # these never counted here (they had no count); keeping it so leaves the loss-cut
+            return None                        # hold-back's evidence, which can change automatic sales, exactly as it was
         se = knob_sale_expect(r)
         n = float(r.get("pays") or 0) * float(r.get("frac") or 1.0)
         v = (float(se[0]) if se else float(r.get("offer") or 0)) / n if n > 0 else None
@@ -49653,7 +49658,7 @@ def _lcs_rows(now):
                       "and would_veto=1 and out in (0,1) and ts > ? and frac > ? order by ts",   # an unknown clock (NULL) counts as late: not read
                       (since, 1 - LCS["late_elapsed"] + 1e-9))
     sales = {}
-    for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
+    for r in store_rows("select ts, ticker, kind, why, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
                         "where result='sold' and ts > ? order by ts", (since,)):
         sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
@@ -65768,9 +65773,9 @@ def rts_finish(coid, status, filled, now, note=""):
         if delta > 1e-9 and float(filled) > seen + 1e-9:
             RTS_ST["logged"][coid] = float(filled)
             ce = float(tr.get("cost_each") or 0)
-            log_decision({"ticker": tk, "result": "sold", "why": "a waiting take-profit sell filled on Kalshi", "kind": "single", "side": "yes",
-                          "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "pays": round(delta, 2), "frac": 1.0, "by": "resting", "ask": price,
-                          **({"price_unknown": True} if price <= 0 else {})})     # unknown price: still a "sold" row, so the daily cap counts it
+            log_decision({"ticker": tk, "result": "sold", "why": RESTING_WHYS[0], "kind": "single", "side": "yes",
+                          "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
+                          **({"pays": round(delta, 2)} if price > 0 else {"price_unknown": True})})     # unknown price: still a "sold" row, so the daily cap counts it
             rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
             RTS_ST.setdefault("fill_at", {})[tk] = now                    # the positions read can lag a fill: no new ask on this market until it has caught up
             ACCT_CACHE["at"] = 0
@@ -66170,7 +66175,7 @@ def rts_probe(now, d):
                 rts_probe_row(tk, "cancel", ok=st in ("canceled", "cancelled", "executed"), status=200, oid=oid, fill=fl, message=st)
                 rts_mut(lambda dd: dd["probe"].update(state="done", status=st))
                 if fl:                                                      # it filled at the far price: a sale, counted like any other
-                    log_decision({"ticker": tk, "result": "sold", "why": "the combo test sell filled", "kind": "combo", "side": "yes",
+                    log_decision({"ticker": tk, "result": "sold", "why": RESTING_WHYS[1], "kind": "combo", "side": "yes",
                                   "offer": round(RTS["probe_price"] * fl, 4), "cost": round(p["cost"] / p["n"] * fl, 4), "pays": round(fl, 2),
                                   "frac": 1.0, "by": "resting"})
             except Exception as err:

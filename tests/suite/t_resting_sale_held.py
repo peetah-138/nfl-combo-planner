@@ -8,10 +8,10 @@ E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtem
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
 NOW = 2_000_000_000.0
 E._ledger_table()
-def add(t, offer, pays, ask, by="resting", outcome=None, held=None):
-    E.store_x("insert into sell_log(ts, ticker, result, kind, side, offer, pays, frac, \"by\", ask, outcome, held, done) "
-              "values(?,?,'sold','single','yes',?,?,1.0,?,?,?,?,?)",
-              (NOW - 7200, t, offer, pays, by, ask, outcome, held, None if outcome is None else NOW - 100))
+def add(t, offer, pays, ask, by="mac", outcome=None, held=None, why=E.RESTING_WHYS[0]):
+    E.store_x("insert into sell_log(ts, ticker, result, why, kind, side, offer, pays, frac, \"by\", ask, outcome, held, done) "
+              "values(?,?,'sold',?,'single','yes',?,?,1.0,?,?,?,?,?)",
+              (NOW - 7200, t, why, offer, pays, by, ask, outcome, held, None if outcome is None else NOW - 100))
 add("OLDWON", 7.0, None, 0.7, outcome="won", held=0.0)        # the bad row: 10 contracts that would have paid 10
 add("OLDLOST", 7.0, None, 0.7, outcome="lost", held=0.0)
 add("NOASK", 7.0, None, None, outcome="won", held=0.0)
@@ -32,5 +32,12 @@ ok("an open fill settles with its count", g["OPEN"]["held"] == 5, g["OPEN"])
 ok("an open fill with no count settles as unknown", g["OPENBLIND"]["held"] is None and g["OPENBLIND"]["outcome"] == "won", g["OPENBLIND"])
 E.sale_pays_repair()
 ok("running it again changes nothing", {r["ticker"]: r for r in E.store_rows("select ticker, pays, held, outcome from sell_log")} == g)
-src = open("wahome/engine.py", encoding="utf-8").read()
-ok("new resting fills record contracts", '"pays": round(delta, 2)' in src and '"pays": round(fl, 2)' in src)
+# through the real writer: log_decision stamps `by` with the device, so the repair must not depend on it
+E.log_decision({"ticker": "LOGGED", "result": "sold", "why": E.RESTING_WHYS[0], "kind": "single", "side": "yes", "offer": 7.0, "frac": 1.0,
+                "by": "resting", "ask": 0.7})
+E.store_x("update sell_log set outcome='won', held=0, done=ts where ticker='LOGGED'")
+E.sale_pays_repair()
+g2 = E.store_rows("select pays, held, why, offer, frac from sell_log where ticker='LOGGED'")
+ok("a row written the real way is repaired", g2 and g2[0]["pays"] == 10 and g2[0]["held"] == 10, g2)
+ok("the loss-cut hold-back still ignores these rows", E._lcs_sale_per(g2[0]) is None
+   and E._lcs_sale_per(dict(g2[0], why="profit")) is not None)
