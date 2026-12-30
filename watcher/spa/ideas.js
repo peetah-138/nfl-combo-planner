@@ -90,7 +90,7 @@ function ideaCard(x){if(x.over)return ovIdea(x);const q=S.ideaq[x.id];const fres
    ${ideaButtons(x,q,fresh,left,false)}${xb}</div></div>`;}
 function ideaSection(d){if(!Array.isArray(d.ideas))return '';S.ideaq=S.ideaq||{};
  const all=ideaList(d),lim=+d.ideas_limit>0?+d.ideas_limit:(all.length||1),top=all.slice(0,lim),more=all.slice(lim),open=!!S.ideasMore;
- const hid=+d.ideas_hidden||0,back=hid?`<button class="linkb" type="button" onclick="ideasRestore()">${hid} hidden · Show again</button>`:'';
+ const hid=+d.ideas_hidden||0,back=hid?`<button class="linkb" type="button" onclick="ideasRestore(this)">${hid} hidden · Show again</button>`:'';
  const right=all.length?`<span class="r clr"><button class="btn ghost sm" type="button" onclick="ideaClearAll()">Clear all</button></span>`:'';
  const body=all.length?`<div class="m icap">Best expected profit first · Kalshi priced these at or above your cut-off</div><div class="doit ilist">${top.map(ideaCard).join('')}</div>
    ${more.length?`<button class="imore ${open?'open':''}" type="button" aria-expanded="${open}" onclick="ideasMoreTog(this)"><span class="chev">▾</span>${more.length} more idea${more.length>1?'s':''}</button>
@@ -141,8 +141,8 @@ async function ideaUndo(keys){const jobs=keys.map(k=>S.idJob&&S.idJob[k]).filter
  if((!r||!r.ok)&&ends.length&&ends.every(e=>e==='undone')){keys.forEach(k=>{delete S.idHide[k];});toastHide();S.ideaBack=keys;renderLive();return;}   // the dismiss never reached the Mac, so there is nothing to undo there: the idea is simply back
  if(!r||!r.ok){keys.forEach(k=>{if(S.idHide[k]===true)S.idHide[k]=Date.now();});toast('Couldn\'t bring it back just now.',3000);return;}
  keys.forEach(k=>{delete S.idHide[k];});if(jobs.length)toastHide();S.ideaBack=keys;renderLive();await load('live',true);setTimeout(()=>{S.ideaBack=null;},900);}
-async function ideasRestore(){hap('light');const r=await api('/app/api/act',{a:'idea_undo',all:true}).catch(()=>null);
- if(!r||!r.ok){toast('Couldn\'t bring them back just now.',3000);return;}
+async function ideasRestore(b){if(b&&b.disabled)return;hap('light');btnBusy(b,'Bringing back…');const r=await api('/app/api/act',{a:'idea_undo',all:true}).catch(()=>null);
+ if(!r||!r.ok){btnState(b,false);toast('Couldn\'t bring them back just now.',3000);return;}
  S.idHide={};renderLive();await load('live',true);toast('Hidden ideas are back on the list.',2800);}
 function ideaFind(id){return ((S.live&&S.live.ideas)||[]).find(i=>i.id===id||i.idea_id===id);}
 function ideaX(id){if(S.ibuy&&S.ibuy[id]){toast('That buy is still on its way.',2500);return;}const x=ideaFind(id);if(!x)return;hap('light');ideaOut([id],()=>ideaSend([x],'later'));}
