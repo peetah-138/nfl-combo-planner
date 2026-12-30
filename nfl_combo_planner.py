@@ -17279,7 +17279,7 @@ def _order_fail(r, what, o=None):
     code, msg = body_words(r)
     st = r.status_code
     _log_once(("order", what, st, code), f"Kalshi {what} refused: status={st} code={code} message={msg[:160]!r}")
-    if st == 408 or st >= 500 or code == "order_already_exists":
+    if st == 408 or st >= 500 or code in ("order_already_exists", "order_in_progress"):   # in progress: the same order is still being worked on
         raise OrderUnknown(f"HTTP {st}" + (f" {code}" if code else ""))
     restricted = what == "order" and note_refusal(st, code, msg, "order", "sell" if (o or {}).get("reduce_only") else None)
     if restricted:                                            # the account or region: Kalshi's words, in full

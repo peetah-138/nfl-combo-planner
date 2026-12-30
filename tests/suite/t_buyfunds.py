@@ -189,7 +189,7 @@ ok("an unknown code reads Kalshi's message, without JSON", E.kalshi_plain(400, "
    == "Kalshi said: m: odd thing")
 for st, code, outcome in ((400, "insufficient_balance", "refused"), (404, "insufficient_shard_balance", "refused"),
                           (409, "market_inactive", "refused"), (403, "Trading_is_not_available_in_your_location", "refused"),
-                          (409, "order_already_exists", "unknown"), (503, "service_unavailable", "unknown")):
+                          (409, "order_already_exists", "unknown"), (409, "order_in_progress", "unknown"), (503, "service_unavailable", "unknown")):
     reset(next=(st, code), balance=pots(69.49, (0, 69.49)))
     try:
         filled, err = E.buy_single(BAY, n, ask)
