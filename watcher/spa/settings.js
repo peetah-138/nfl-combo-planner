@@ -33,7 +33,8 @@ function slRow(dis){const m=slMode(),cur=SLM.find(x=>x[0]===m);
 const LOOKS=[['auto','Auto'],['light','Light'],['dark','Dark']];
 function lookCard(){const cur=(window.cwTheme&&cwTheme.get())||'auto';
  return scard('look','🎨','Appearance','Light, dark, or follow this phone.',
-  `<div class="srow" id="looksrow"><div class="l"><b>Theme</b><small>Auto follows this phone's light or dark setting. Saved on this phone only.</small></div><div class="seg lookseg" role="group" aria-label="Theme">${LOOKS.map(([v,n])=>`<button type="button" class="${v===cur?'on':''}" data-look="${v}" aria-pressed="${v===cur}" onclick="lookSet('${v}')">${n}</button>`).join('')}</div></div>`);}
+  `<div class="srow" id="looksrow"><div class="l"><b>Theme</b><small>Auto follows this phone's light or dark setting. Saved on this phone only.</small></div><div class="seg lookseg" role="group" aria-label="Theme">${LOOKS.map(([v,n])=>`<button type="button" class="${v===cur?'on':''}" data-look="${v}" aria-pressed="${v===cur}" onclick="lookSet('${v}')">${n}</button>`).join('')}</div></div>
+  <label class="srow"><div class="l"><b>Hold to buy and sell</b><small>Money buttons need a press and hold, so a stray tap can't place an order. Off goes back to tapping. Saved on this phone only.</small></div><input type="checkbox" switch class="tg" id="holdon" ${holdOn()?'checked':''} onchange="holdSet(this.checked)"></label>`);}
 function lookSet(v){if(!window.cwTheme)return;
  const mark=()=>{document.querySelectorAll('.lookseg button').forEach(b=>{const on=b.dataset.look===v;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});try{if(typeof segInd==='function')segInd();}catch(e){}try{sBadges();}catch(e){}};
  const go=()=>{cwTheme.set(v);mark();};

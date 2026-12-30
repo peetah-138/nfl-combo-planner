@@ -272,7 +272,7 @@ function potConfirm(q){if(!q||!q.ok)return;const c=x=>'$'+(+x).toFixed(2);S.potq
   <div class="sum"><span>${esc(q.to_name)}</span><b>${c(q.before[1])} → <span class="up">${c(q.after[1])}</span></b></div>
   ${q.short?`<div class="m" style="font-size:12.5px;margin:4px 0">The order needed about ${c(q.need)}; ${esc(q.to_name)} was ${c(q.short)} short. This adds a little extra, in whole dollars.</div>`:''}
   <p class="m" style="font-size:13px">Both pots are your own Kalshi money; this moves cash between them. Nothing is bought or sold, and your total stays the same.</p><div id="potmsg"></div>
-  <div class="sbgo"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn acc pri" id="potgo" onclick="potGo(this)">Move ${c(q.amount)}</button></div></div>`);}
+  <div class="sbgo"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn acc pri" id="potgo" data-hold="pot:${esc(q.from)}:${esc(q.to)}:${esc(q.amount)}" onclick="potGo(this)">Move ${c(q.amount)}</button></div></div>`);}
 async function potGo(b){const s=S.potq;if(!s||s.sending||b.disabled)return;const c=x=>'$'+(+x).toFixed(2),q=s.q;
  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.classList.add('arm');b.textContent=`Tap again to move ${c(q.amount)}`;hap('warning');
   setTimeout(()=>{if(b.isConnected&&b.dataset.sure==='1'&&!s.sending){b.dataset.sure='';b.classList.remove('arm');b.textContent=`Move ${c(q.amount)}`;}},4000);return;}

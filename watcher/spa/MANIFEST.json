@@ -26,6 +26,7 @@
     "live.css",
     "motion4.css",
     "press.css",
+    "hold.css",
     "motion3.css",
     "motion5.css",
     "motion6.css",
@@ -56,6 +57,7 @@
   "js": [
     "common.js",
     "press.js",
+    "hold.js",
     "betlabel.js",
     "stake.js",
     "live.js",

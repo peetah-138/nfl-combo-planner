@@ -53,7 +53,7 @@ function ssPaint(){const s=S.ss,box=$('#ssx');if(!s||!box)return;
   ${s.fail?`<div class="sbw sbx" data-w="failed"><i>✕</i><span>${esc(s.fail)}</span></div>`:''}
   <div class="sbgo"><button class="btn ghost" onclick="ssClose()">Keep it</button>${dead||s.fail||q.used?`<button class="btn acc pri" id="sssell" onclick="ssQuote()">Get a fresh price</button>`:
    q.blocked?`<button class="btn pri" id="sssell" disabled>Can't sell this now</button>`:
-   `<button class="btn qb pri ${ok?'yes':'warn'}" id="sssell" onclick="ssSell(this)">${qBar(q)}${ok?'Sell':'Sell anyway'} for ${m2(q.got)}</button>`}</div>
+   `<button class="btn qb pri ${ok?'yes':'warn'}" id="sssell" data-hold="ss:${esc(q.t)}:${esc(q.q)}:${esc(q.got)}" onclick="ssSell(this)">${qBar(q)}${ok?'Sell':'Sell anyway'} for ${m2(q.got)}</button>`}</div>
   <div class="sbleft">${dead||s.fail||q.used?'Prices move. Get a fresh one to sell.':`Price good for <span class="sbs">${left}</span>s · sells now at ${Math.round(q.px*100)}¢ or better, or not at all`}</div>`;
  rollNums(box);}
 async function ssSell(b){const s=S.ss,q=s&&s.q;if(!q||s.sending||b.disabled)return;

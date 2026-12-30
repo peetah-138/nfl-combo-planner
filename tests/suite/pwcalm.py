@@ -9,6 +9,10 @@ MOTION_TESTS = {"test_batch_e_ui", "test_buildbuttons", "test_buildlayout", "tes
                 "test_gtabscroll", "test_haptics", "test_hsw", "test_ideas2", "test_makeover2", "test_motion", "test_motion_build", "test_motion_shell", "test_newversion",
                 "test_pbptabs", "test_pctchange", "test_polish_c_ui", "test_settings_scroll", "test_singlebuy_ui", "test_smallwins_ui", "test_trade_ticker"}
 
+# Money buttons need a press and hold on the phone (hold.js). Page tests press them with a plain click, so it is off unless a test
+# is about holding and says so (hold=True on new_context / new_page).
+TAP_JS = "window.__holdOff=1"   # not localStorage: many tests clear it
+
 OFF_JS = "(function s(){try{var d=document.documentElement;if(d)d.dataset.motion='off';else setTimeout(s,0);}catch(e){}})()"
 
 
@@ -32,15 +36,21 @@ def apply():
         return motion
 
     def new_context(self, *a, **kw):
+        hold = kw.pop("hold", False)
         motion = _opts(kw)
         ctx = real_ctx(self, *a, **kw)
+        if not hold:
+            ctx.add_init_script(TAP_JS)
         if not motion:
             ctx.add_init_script(OFF_JS)
         return ctx
 
     def new_page(self, *a, **kw):
+        hold = kw.pop("hold", False)
         motion = _opts(kw)
         pg = real_page(self, *a, **kw)
+        if not hold:
+            pg.context.add_init_script(TAP_JS)
         if not motion:
             pg.context.add_init_script(OFF_JS)
         return pg
