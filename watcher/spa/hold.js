@@ -9,13 +9,14 @@ function holdSet(v){try{if(v)localStorage.removeItem('cw_hold');else localStorag
 const HOLD=(()=>{
  let h=null,lastDown=0,spent=false,kb=null;               // the hold in progress; spent = its release click is to be swallowed; kb = a first keyboard press
  const find=key=>[...document.querySelectorAll('[data-hold]')].find(e=>e.dataset.hold===key&&!e.closest('#modal:not(.on)'));
- const paint=el=>{el.style.setProperty('--hold-d',-(performance.now()-h.t)+'ms');el.style.setProperty('--hold-ms',HOLD_MS+'ms');el.classList.add('holding');h.el=el;};
- function stop(why){if(!h)return;clearInterval(h.iv);h.off();h.el.classList.remove('holding');h=null;if(why){spent=true;toast(why,2500);}}
+ // the fill is set here, not animated by CSS: it is progress, so it must show with animations off too
+ const paint=el=>{el.style.setProperty('--hold-p',Math.min(1,(performance.now()-h.t)/HOLD_MS).toFixed(3));el.classList.add('holding');h.el=el;};
+ function stop(why){if(!h)return;clearInterval(h.iv);h.off();h.el.classList.remove('holding');h.el.style.removeProperty('--hold-p');h=null;if(why){spent=true;toast(why,2500);}}
  function check(){
   if(!h)return;
   const el=h.el.isConnected?h.el:find(h.key);
   if(!el||el.dataset.hold!==h.key||el.disabled||el.closest('#modal:not(.on)')||document.hidden)return stop('That changed while you were holding, so nothing was sent. Look, then hold again.');
-  if(el!==h.el)paint(el);
+  paint(el);
   if(performance.now()-h.t<HOLD_MS)return;
   stop();spent=true;
   el.dataset.sure='1';el._holdOk=true;                    // the hold is the confirmation the old second tap was
@@ -27,7 +28,7 @@ const HOLD=(()=>{
   lastDown=Date.now();spent=false;
   const b=e.target&&e.target.closest&&e.target.closest('[data-hold]');
   if(!b||b.disabled||!holdOn())return;
-  stop();h={el:b,key:b.dataset.hold,x:e.clientX,y:e.clientY,t:performance.now(),off:watch(e.target),iv:setInterval(check,50)};paint(b);}
+  stop();h={el:b,key:b.dataset.hold,x:e.clientX,y:e.clientY,t:performance.now(),off:watch(e.target),iv:setInterval(check,16)};paint(b);}
  /* A redraw can remove the touched button mid-hold. Its lift then never reaches the window on some phones, so it is also heard on
     the touched element itself, which still gets its own events after it is removed. */
  function watch(t){const up=()=>stop(),evs=[['pointerup',up],['pointercancel',up],['touchend',up],['touchcancel',up],['pointermove',move],

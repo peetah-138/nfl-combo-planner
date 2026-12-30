@@ -41,6 +41,14 @@ with sync_playwright() as p:
         pg.wait_for_timeout(ms)
         pg.mouse.up()
 
+    def fill():
+        return pg.evaluate("(()=>{const m=getComputedStyle(b,'::before').transform.match(/matrix\\(([^,]+)/);return m?+m[1]:-1})()")
+    half = []
+    pg.evaluate("document.documentElement.dataset.motion='off'")
+    press(0, lambda x, y: (pg.wait_for_timeout(350), half.append(fill())))
+    ok("the button fills while held, animations off too", 0.2 < half[0] < 0.9, half)
+    ok("and empties when let go", fill() == 0, fill())
+
     press(60)
     ok("a tap does nothing", n() == 0, n())
     ok("and says to hold", "Press and hold" in " ".join(pg.evaluate("said")))
