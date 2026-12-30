@@ -43,3 +43,19 @@ It is also possible that no edge survives fees at this size; a professional woul
 2. Build the CLV scoreboard view (read only).
 3. Sold-versus-held report.
 4. Read the parlay paper in full (arxiv.org is blocked from the cloud session).
+
+## Follow-up (2026-12-30): which buys check closing-line value (code reading, nothing run or changed)
+
+A professional stops betting a league and bet type that keeps buying worse than the closing price. In the app:
+
+- **No buy path blocks a league, or singles against combos, for negative CLV.**
+- Three checks exist: `line_clv_block` (model spread and total strikes only, per league; no block if it can't be read), Full auto's
+  hours-before veto (`fa_clv_veto`, pooled across leagues, needs 40+ bets over 28+ days) and autopilot's (tightens early, profit
+  must agree).
+- Daily panel moneylines and combos, the full-slate combo, double down, live entry, killer deals, standing orders, hedges and
+  Pete's own taps check none (hedges and taps arguably should not).
+- The paper gate for switching Full auto on asks for CLV of zero or better but passes when CLV is missing.
+
+**Next:** run `python3 tools/clv_scorecard.py --prod` on the dev Mac and read the new league x bet type x timing lists. If a group is
+clearly behind on 30+ bets, and still behind on later bets, propose to Pete that automatic buys skip it (skip only). Needs Pete.
+
