@@ -21,7 +21,7 @@ contract: never dollar balances, account amounts or identity. A group under MIN_
 It reads `timing_log` (price paid `p_buy`, closing price `close`, stake, result, net) and the saved panel bets (leg count).
 Overlap with tools/timing_report.py: that one cuts net dollars and ROI by hours-before and league, with CLV against the
 build price; this one is cents-per-contract CLV against the price actually paid, adds bet type, longshots and live-vs-pregame,
-and ends with a plain-English summary. It reuses that tool's league names and the same bucket cut-offs.
+crosses league with bet type and timing, and ends with a plain-English summary. It reuses that tool's league names and the same bucket cut-offs.
 """
 import argparse
 import datetime
@@ -141,6 +141,23 @@ def cuts(rows):
     return out
 
 
+def crosses(rows):
+    """League x bet type, and the same split by how long before the start, pregame bets only (live buys have no close). Only
+    groups with MIN_N closes are listed, worst CLV first; the rest are counted, so a thin group is never ranked."""
+    out = {}
+    for name, f in (("league x bet type", lambda r: (r["league"], r["type"])),
+                    ("league x bet type x timing", lambda r: (r["league"], r["type"], r["age"]))):
+        g = defaultdict(list)
+        for r in rows:
+            if not r["live"]:
+                g[f(r)].append(r)
+        st = [(k, stats(v)) for k, v in g.items()]
+        listed = sorted((x for x in st if not x[1]["few"]), key=lambda x: x[1]["clv_c"])
+        out[name] = {"groups": [dict(s, league=k[0], type=k[1], age=k[2] if len(k) > 2 else "all", verdict=verdict(s)) for k, s in listed],
+                     "too_few": len(st) - len(listed)}
+    return out
+
+
 def build(timing_rows, legs_rows):
     legs = {f"{r.get('mode')}|{r.get('day')}|{r.get('id')}": r.get("nlegs") for r in legs_rows}
     rows = [normalise(r, legs) for r in timing_rows]
@@ -149,6 +166,7 @@ def build(timing_rows, legs_rows):
         rs = [r for r in rows if r["mode"] == mode]
         out["modes"][mode] = {"all": stats(rs), "cuts": cuts(rs)}
         out["modes"][mode]["summary"] = summary(out["modes"][mode]["cuts"])
+        out["modes"][mode]["crosses"] = crosses(rs)
     return out
 
 
@@ -236,6 +254,15 @@ def render(rep):
                 cv = "   n/a" if s["cover"] is None else f"{s['cover']*100:.0f}%"
                 lines.append(f"  {_name(dim, k):<26}{s['n']:>5}{s['clv_n']:>8}{cv:>8}{_fmt(s['clv_c'], '{:+.1f}'):>16}{up:>11}{s['settled']:>8}"
                              f"{_fmt(s['net_c'], '{:+.1f}'):>19}  {_note(s)}")
+        for name, x in sec.get("crosses", {}).items():
+            lines += ["", f"[{mode}] by {name} (pregame, worst first; {x['too_few']} groups under {rep['min_n']} closes not listed)"]
+            for g in x["groups"]:
+                when = "" if g["age"] == "all" else ", " + AGE_NAME.get(g["age"], "Unknown timing")
+                label = f"{g['league']}, {TYPE_NAME.get(g['type'], g['type'])}{when}"
+                lines.append(f"  {label:<52}{g['clv_n']:>5} closes {g['clv_c']:>+6.1f} c  95% {_band(g)}  {g['verdict']}")
+            if not x["groups"]:
+                lines.append("  No group has enough closes yet.")
+        lines.append("  With this many groups, one can look clearly off by luck alone: check a group again on later bets before acting on it.")
         sm = sec["summary"]
         lines += ["", f"[{mode}] What is behind the close and what is not (top 5, plain English)"]
         lines += [f"  {i}. {t}" for i, t in enumerate(sm["top"], 1)] or ["  Nothing is clearly ahead of or behind the close yet."]
