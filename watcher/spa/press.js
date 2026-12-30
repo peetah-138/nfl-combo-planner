@@ -67,7 +67,7 @@ async function fbSell(t){if(fbHold(t))return;const b=$('#sellgo');if(!b||!fbPend
  else if(k==='chk'){fbChkLock(t,sig0);okSheet('Check Kalshi',null,(msg||FB_LOST).replace(/^⚠️\s*/,'')+(r.lost||r.check?'':' Check Kalshi to see whether it sold.'),true);}
  else if(!fbRefused(b,msg||'Kalshi didn\'t take it, so nothing was sold.')){fbEnd(b,'bad','Didn\'t go through · tap for a new offer',20000);fbNote(b,msg||'Kalshi didn\'t take it, so nothing was sold.');
   /* the retry re-enters the normal flow: a fresh offer, never the old request */
-  b.onclick=()=>{closeModal();ask(t);};b.dataset.t=t;b._fbOld='Get a new offer';}
+  delete b.dataset.hold;b.onclick=()=>{closeModal();ask(t);};b.dataset.t=t;b._fbOld='Get a new offer';}
  load('live',true);}
 /* Place hedge: same request as before, {a:'hedgego',t}; the sheet stays up until the answer is in */
 async function fbHedge(b){const t=b&&b.dataset.t;if(!t)return;if(fbHold(t))return;if(!fbPend(b,'Placing hedge… confirming with Kalshi'))return;hap();fbFly(t,1);const sig0=fbSig(t);let r;
@@ -76,5 +76,5 @@ async function fbHedge(b){const t=b&&b.dataset.t;if(!t)return;if(fbHold(t))retur
  if(k==='ok'){fbEnd(b,'ok','Hedged');okSheet('Hedged',null,msg.replace(/^✅\s*/,''));}
  else if(k==='chk'){fbChkLock(t,sig0);okSheet('Check Kalshi',null,(msg||FB_LOST).replace(/^⚠️\s*/,'')+(r.lost||r.check?'':' Check Kalshi to see whether it went through.'),true);}
  else if(!fbRefused(b,msg||'The hedge wasn\'t placed. Nothing was bought.')){fbEnd(b,'bad','Didn\'t go through · tap to look again',20000);fbNote(b,msg||'The hedge wasn\'t placed. Nothing was bought.');
-  b.onclick=()=>{closeModal();hedge(t);};b._fbOld='Look at the hedge again';}
+  delete b.dataset.hold;b.onclick=()=>{closeModal();hedge(t);};b._fbOld='Look at the hedge again';}
  load('live',true);}

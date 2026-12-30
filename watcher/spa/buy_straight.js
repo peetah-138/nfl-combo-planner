@@ -41,7 +41,7 @@ function sbPaint(){const s=S.sb,box=$('#sbx');if(!s||!box)return;
   ${s.fail&&s.pot?`<div class="brow" style="margin:4px 0 6px"><button class="btn acc" id="sbpot" onclick="potConfirm(S.sb&&S.sb.pot)">Move ${m2(s.pot.amount)} from ${esc(s.pot.from_name)} to ${esc(s.pot.to_name)}</button></div><div class="m" style="font-size:12px">Both pots are your own Kalshi money. Then get a fresh price to buy.</div>`:''}
   <div class="sbgo"><button class="btn ghost" onclick="sbClose()">Cancel</button>${dead||s.fail||q.used?`<button class="btn acc pri" id="sbbuy" onclick="sbQuote()">Get a fresh price</button>`:
    q.blocked?`<button class="btn pri" id="sbbuy" disabled>Can't buy this now</button>`:
-   `<button class="btn qb pri ${ok?'yes':'warn'}" id="sbbuy" onclick="sbBuy(this)">${qBar(q)}${ok?'Buy':'Buy anyway'} ${m2(q.cost)} → ${m2(q.pays)}</button>`}</div>
+   `<button class="btn qb pri ${ok?'yes':'warn'}" id="sbbuy" data-hold="sb:${esc(q.t)}:${esc(q.q)}:${esc(q.cost)}" onclick="sbBuy(this)">${qBar(q)}${ok?'Buy':'Buy anyway'} ${m2(q.cost)} → ${m2(q.pays)}</button>`}</div>
   <div class="sbleft">${dead||s.fail||q.used?'Prices move. Get a fresh one to buy.':`Price good for <span class="sbs">${left}</span>s · fills now at ${Math.round(q.ask*100)}¢ or better, or not at all`}</div>`;
  rollNums(box);}
 function sbCustom(el){const v=parseFloat(el.value);if(!(v>0)){toast('Type a stake in dollars.');return;}const s=S.sb;const mx=(s&&s.q&&s.q.max)||100;
