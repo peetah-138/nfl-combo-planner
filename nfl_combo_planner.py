@@ -24001,7 +24001,39 @@ def idea_game_leg(t):
                     "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if sc and sc.get("me") is not None else None,
                     "note": "", "short": "", "idea": True,
                     "starts": when_label(dt.datetime.fromtimestamp(li["kick"], dt.timezone.utc)) if li.get("kick") and not on else ""}
-    return None
+    return panel_game_leg(t)
+
+
+def panel_game_leg(t):
+    """(#64) The same top block for a game on today's panel, so a panel card can open its game page (display only; only
+    a ticker on today's panel). None when the panel doesn't name it or can't be read."""
+    try:
+        items = (panel_get("real") or {}).get("items") or []
+        c, leg = next(((c, l) for c in items for l in c.get("legs") or [] if l.get("ticker") == t), (None, None))
+        if not leg:
+            return None
+        pick = str(leg.get("pick") or "")
+        m = re.search(r"\((.*)\)$", pick)
+        game = c.get("game") or leg.get("game") or (m.group(1) if m else "")
+        plain = pick[:m.start()].strip() if m else pick
+        kind = "total" if "TOTAL-" in t else "spread" if "SPREAD-" in t else "win"
+        sides = [s for s in re.split(r" at | vs ", game) if s]
+        name = max((s for s in sides if plain.startswith(s)), key=len, default=plain)
+        opp = next((s for s in sides if s != name), "") if name in sides else str(c.get("opp") or "")
+        if kind == "total":
+            name, opp = game or plain, ""
+        kick = leg.get("kick") or c.get("kick")
+        on = bool(c.get("live") or (kick and kick <= time.time()))
+        sc = display_score({"ticker": t})
+        return {"ticker": t, "t": t, "name": name, "opp": opp, "sport": ticker_sport(t) or "", "kind": kind,
+                "label": plain, "state": "live" if on else "pre", "phase": "", "res": None,
+                "chance": c.get("chance") if len(c.get("legs") or []) == 1 and not on else None, "live": None,
+                "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if sc and sc.get("me") is not None else None,
+                "note": "", "short": "", "idea": True,
+                "starts": when_label(dt.datetime.fromtimestamp(kick, dt.timezone.utc)) if kick and not on else ""}
+    except Exception as err:
+        console_note(f"panel game page: {type(err).__name__}: {err}")
+        return None
 
 
 def idea_describe(row):

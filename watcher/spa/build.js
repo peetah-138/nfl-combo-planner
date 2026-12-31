@@ -64,7 +64,7 @@ function panelItem(c,st,approved,verb,view){const k=KIND[c.kind]||['•',c.kind]
  const games=pGames(c);
  const nums=c.kind==='early'?`${pct(c.chance)} it reaches ${Math.round(c.exit*100)}¢ · buy ${Math.round(c.price*100)}¢`:c.kind==='combo'?`${pct(c.chance)} to hit · ${pStale(c)?'earlier guess: ':''}pays ≈${pct(c.pct)} of fair`:`${pct(c.chance)} to win · ${Math.round(c.price*100)}¢`;
  return `<div class="pitem ${off?'off':''} ${S.pJust===c.id?'tog':''}${rp?' prp':''}" data-pid="${esc(c.id)}"${rp?` onclick="if(!event.target.closest('button'))pReprice(this.dataset.pid)"`:cl?` style="cursor:pointer" onclick="if(!event.target.closest('button,a'))panelClosed(this.dataset.pid)"`:''}><div class="pi">${c.icon||k[0]}</div><div class="pm"><div class="pk">${k[1]}${c.slate?' · slate':''}${c.league?' · '+esc(c.league):''} · ${c.live?'<span class="pliv">Under way · priced live</span>':esc(pTime(c.kick))}</div><b>${title}</b>
-  <div class="pg">${games.map(g=>`<div>${esc(g)}</div>`).join('')}</div>
+  <div class="pg">${games.map(g=>`<div>${pGameLink(c,g)}</div>`).join('')}</div>
   <div class="pn${pStale(c)?' stl':''}">${nums}${c.fullslate||(c.origin==='livetrade'&&!(+c.ret>0))?'':` · <span class="up">+<span data-m6e="pr:${esc(c.id)}" data-v="${(c.ret*100).toFixed(0)}" data-d="0">${Math.round(c.ret*100)}</span>% expected${c.kind==='combo'?' before fees':''}</span>`}</div>${c.why?`<div class="pw">${esc(c.why)}</div>`:''}${c.note?`<div class="pw">${rp?'<b>Why not:</b> '+esc(pNote(c.note)):esc(c.note)}</div>`:''}${rp?pRepHtml(c)+`<button type="button" class="pdet" data-pid="${esc(c.id)}" aria-label="Open the details for this bet" onclick="event.stopPropagation();panelClosed(this.dataset.pid)" onkeydown="event.stopPropagation()">Details ›</button>`:''}</div>
   <div class="ps">${(()=>{const edit=!approved&&!off&&!state&&!started(c),mine=edit&&stkGet('pn:'+c.id)!=null&&Math.abs(pStake(c)-c.stake)>=.005,v=edit?pStake(c):+c.stake||0;
    const amt=`<b data-num="ps:${esc(c.id)}" data-v="${v.toFixed(2)}">${money(v)}</b>`;
@@ -112,6 +112,9 @@ function pGames(c){const L=c.legs||[];
  if(c.kind==='line'){const m=/\((.*)\)$/.exec(L[0]&&L[0].pick||'');return [c.game||(L[0]&&L[0].game)||(m?m[1]:'')].filter(Boolean);}
  if(c.kind==='combo')return [];   // its title already lists each leg's game
  return [c.game||(L[0]&&L[0].game)||(c.opp&&L[0]?short(L[0].pick)+' vs '+short(c.opp):'')].filter(Boolean);}
+/* (#64) a panel card's game line opens that game's page. A real button, so it never counts as a tap on the card itself. */
+function pGameLink(c,g){const t=(c.legs||[]).length===1&&c.legs[0].ticker;
+ return t?`<button type="button" class="pglink" data-t="${esc(t)}" aria-label="Open the game page, ${esc(g)}" onclick="openGame(this.dataset.t)">${esc(g)}</button>`:esc(g);}
 function pToggle(id){hap();S.pOff=S.pOff||new Set();S.pOff.has(id)?S.pOff.delete(id):S.pOff.add(id);S.pJust=id;renderBuild();S.pJust=null;}
 /* A tiny line on each panel card: the bet's Kalshi price (a combo's share of fair) over the times this phone has seen
    it, kept for 36 hours. It only shows once there are two or more readings, so it never makes data up. */
