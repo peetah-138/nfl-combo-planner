@@ -507,9 +507,14 @@ def sec_i():
     script = "sleep 60 >/dev/null 2>&1 & echo $! > '%s'; sleep 60" % pf
     def alive(pid):
         try:
-            os.kill(pid, 0); return True
+            os.kill(pid, 0)
         except OSError:
             return False
+        try:                        # a killed orphan stays listed until init collects it: that one is dead, not running
+            with open("/proc/%d/stat" % pid) as f:
+                return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return sys.platform != "linux"
     def spawn_case():
         try:
             E._pa_spawn(["sh", "-c", script], 1)
