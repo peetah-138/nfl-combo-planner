@@ -4080,11 +4080,20 @@ def webapp_main():
         snap = {e: [dict(x) for x in sd] for e, sd in (games or {}).items()}
         threading.Thread(target=longshots_work, args=(lg, snap), daemon=True).start()
 
+    def ls_unsure(r):
+        """(#353) This long shot's buy had an unknown outcome: the card says Check Kalshi after a reload too. Read only; an
+        unreadable ledger leaves the card as before (the buy itself still refuses it)."""
+        try:
+            return bool(A.rfq_unsure(kind="buy", legs=[l["ticker"] for l in r["legs"]]))
+        except Exception:
+            return False
+
     def ls_view(lg):
         got = LS.get(lg) or {}
         info = got.get("info") or {}
         bought = owned_sets()
-        return {"recs": [dict(r, bought=frozenset(l["ticker"] for l in r["legs"]) in bought) for r in got.get("recs") or []],
+        recs = [dict(r, bought=frozenset(l["ticker"] for l in r["legs"]) in bought) for r in got.get("recs") or []]
+        return {"recs": [dict(r, check=True) if not r["bought"] and ls_unsure(r) else r for r in recs],
                 "why": info.get("why"), "busy": lg in LS_BUSY, "at": got.get("at"), "looked": info.get("looked") or 0,
                 "quoted": info.get("quoted") or 0}
 

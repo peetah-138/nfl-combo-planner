@@ -18,8 +18,12 @@ REC = [{"id": "longshot:" + "+".join(sorted(l["ticker"] for l in LEGS)), "legs":
 CALLS = []
 
 
+ENG = []
+
+
 def load():
     A = real_load()
+    ENG.append(A)
 
     def lb(games, now=None, quote=None, paused=None, skip=(), budget=None):
         CALLS.append(paused)
@@ -118,6 +122,17 @@ with sync_playwright() as pw:
         print("PROBLEMS: sideways scroll on a phone (empty state)")
     pg.locator(".lsempty").first.scroll_into_view_if_needed(); time.sleep(.5)
     pg.screenshot(path=os.path.join(SHOTS, "longshots_empty.png"))
+    # (#353) a buy with an unknown outcome is remembered by the Mac: a fresh load of the page still says Check Kalshi
+    ENG[-1].mark_rfq_unsure(None, "buy", "test: no clear answer", [l["ticker"] for l in LEGS])
+    pg.reload(); pg.wait_for_function("typeof S==='object'", timeout=60000)
+    __import__("upwait").go_and_hold(pg, "build")
+    t_end = time.time() + 60
+    while time.time() < t_end and not pg.evaluate("((S.build&&S.build.longshots||{}).recs||[]).some(r=>r.check)"):
+        pg.evaluate("window.__ldw('build').catch(()=>{})"); time.sleep(1)
+    pg.evaluate("window.load=async()=>{};S.adv=true;renderBuild()")
+    card = pg.locator(".lscard").first.inner_text() if pg.locator(".lscard").count() else ""
+    if "check kalshi" not in card.lower() or "get price" in card.lower():
+        print("PROBLEMS: an unknown buy should still say Check Kalshi after a reload, with no Get price:", card[:200])
     print("errs:", errs)
     if errs:
         print("PROBLEMS: page errors", errs)
