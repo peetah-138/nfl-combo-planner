@@ -21866,6 +21866,7 @@ def _maker_sync(row, pick, fair_now, now, alert, did):
     got = filled or (float(row.get("n") or 1) if st == "executed" else 0)
     if got > (row.get("filled") or 0):
         store_x("update maker set filled=?, updated=? where rowid=?", (got, now, row["rowid"]))
+        row["filled"] = got                        # a cancel right after this must not record the order as never filled
         if alert:
             _alert(alert, f"✅ Standing order filled: {got:g} {pick} at {row['price'] * 100:.0f}¢ "
                           f"(fair {fair_now:.0%}). Auto standing order.", "cash", "/")
