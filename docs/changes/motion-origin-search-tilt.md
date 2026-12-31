@@ -1,1 +1,0 @@
-**Three small transitions** (display only, `motion11.js`/`.css`): pop-up sheets grow from the spot you tapped, the settings search makes room for a Cancel button while you type, and the share card tilts with the speed of your finger. All stop with reduced motion.
