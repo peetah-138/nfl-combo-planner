@@ -247,13 +247,16 @@ const BF_KIND={single:['🎯','Single game'],line:['📏','Spread / total'],comb
 function bfType(){return S.bfType||'all';}
 function setBfType(k){S.bfType=k;try{localStorage.setItem('cw_bftype',k)}catch(e){}renderBuild();}
 try{S.bfType=localStorage.getItem('cw_bftype')||'all'}catch(e){S.bfType='all'}
+/* (#482) the sportsbook's own number for this game, to check the Kalshi strike against. A spread is the home team's. */
+function bookLine(x){const v=x.book_line;if(x.kind!=='line'||typeof v!=='number')return '';
+ return x.kind_of==='total'?`Sportsbook total: ${v}`:x.kind_of==='spread'?`Sportsbook spread (home team): ${v>0?'+':''}${v}`:'';}
 function bfRow(x){const k=BF_KIND[x.kind]||['•',x.kind];const ex=x.exposure;
  const route=x.kind==='line'?`${lineRoute(x)}.${x.n?` Stake ${money(x.stake)} for ${Number(x.n).toLocaleString()} contract${x.n===1?'':'s'}${x.capped==='depth'?', all Kalshi has inside the edge right now':''}.`:''}${x.min_edge?` Your bar here: ${(x.min_edge*100).toFixed(1)}¢.`:''}`:x.route==='sell'?`Likely to cash out early for a profit: <b>${Math.round((x.p_exit||0)*100)}%</b>${x.exit_mins?` · ${exitWhen(x.exit_mins)}`:''}`:`Profit if it holds: <b>${Math.round((x.win||0)*100)}%</b> to win, +${((x.edge||0)*100).toFixed(1)}${x.kind==='combo'?'%':'¢'} better than fair`;
  const warn=ex&&ex.label!=='low'?`<div class="bfwarn ${ex.label==='watch it'?'w':'h'}" role="note">⚠ ${esc(short(ex.team||''))} is already in ${ex.n} of your ${ex.of} open combos (${esc(ex.label)}). The stake is cut to match.</div>`:'';
  const nums=x.kind==='combo'?`<div>Chance to hit<b>${pct(x.chance)}</b></div><div>Pays vs its worth<b class="up">≈${pct((x.edge||0)+1)}</b></div><div>Stake<b>${money(x.stake)}</b></div>`
   :`<div>Kalshi<b>${Math.round((x.price||0)*100)}¢</b>${x.kind==='line'&&x.avg!=null&&Math.round(x.avg*100)!==Math.round((x.price||0)*100)?`<small class="avgc">avg ${Math.round(x.avg*100)}¢</small>`:''}</div><div>Our estimate<b>${pct(x.fair)}</b></div><div>Your advantage<b class="up">${((x.edge||0)*100).toFixed(1)}¢</b></div><div>Stake<b>${money(x.stake)}</b></div>`;
  const btn=x.kind==='combo'?`<button class="btn acc" style="width:100%" onclick="feedCombo(${+x.i})">Price it ›</button>`:`<button class="btn acc" style="width:100%" data-t="${esc(x.ticker)}" onclick="sbOpen(this.dataset.t,S.lg)">Buy straight ›</button>`;
- return `<div class="bet bfrow" data-key="bf:${esc(x.id)}"><div class="bt"><div><span class="kind">${esc(x.icon||k[0])} ${k[1]}${x.league?' · '+esc(x.league):''}${x.kick?' · '+esc(pTime(x.kick)):''}</span><b>${esc(x.pick)}</b>${x.game&&x.kind!=='combo'?`<div class="m" style="font-size:12px">${esc(x.game)}</div>`:''}</div>
+ return `<div class="bet bfrow" data-key="bf:${esc(x.id)}"><div class="bt"><div><span class="kind">${esc(x.icon||k[0])} ${k[1]}${x.league?' · '+esc(x.league):''}${x.kick?' · '+esc(pTime(x.kick)):''}</span><b>${esc(x.pick)}</b>${x.game&&x.kind!=='combo'?`<div class="m" style="font-size:12px">${esc(x.game)}</div>`:''}${bookLine(x)?`<div class="m bkline" style="font-size:12px">${bookLine(x)}</div>`:''}</div>
   <span class="ret"><span data-num="bf:${esc(x.id)}" data-v="${(+x.ev||0).toFixed(2)}" data-pre="+">+${money(x.ev)}</span><small>expected</small></span></div>
   <div class="bnums">${nums}</div><div class="why">${route}</div>${warn}${btn}</div>`;}
 function bestFeed(d){const f=d.best;if(!f)return '';const all=f.items||[];const t=bfType();const xs=t==='all'?all:all.filter(x=>x.kind===t);

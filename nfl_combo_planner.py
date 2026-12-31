@@ -56605,7 +56605,8 @@ def best_bets_feed(games, lines, combos, now=None, limit=BEST_MAX, fair_at=None)
                             "chance": x["fair"], "edge": x["edge"], "stake": round(x["stake"] * k, 2), "ev": round(x["exp"] * k, 2),
                             "route": x.get("route"), "p_exit": x.get("p_exit"), "win": x.get("win"), "exit_mins": x.get("exit_mins"),
                             "n": x.get("n"), "capped": x.get("capped"), "min_edge": x.get("min_edge"),
-                            "avg": x.get("avg"), "exposure": _best_exposure(lg_)})
+                            "avg": x.get("avg"), "kind_of": x.get("kind"), "book_line": x.get("book_line"),   # (#482) display only
+                            "exposure": _best_exposure(lg_)})
             except Exception as err:
                 console_note(f"best bets line: {type(err).__name__}: {err}")
         pool = cands[:BEST_LOOK]
