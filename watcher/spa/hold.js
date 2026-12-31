@@ -51,6 +51,8 @@ const HOLD=(()=>{
  addEventListener('scroll',e=>{const t=e.target;if(h&&(t===document||(t.contains&&t.contains(h.el))))stop();},{capture:true,passive:true});   // not a side row scrolling itself during a redraw
  addEventListener('blur',()=>stop());                     // the window only: a redraw blurring the old button must not end the hold
  addEventListener('click',click,true);
+ // a held Enter auto-repeats into more clicks, which would answer "press again" by itself: a repeat does nothing
+ addEventListener('keydown',e=>{if(e.repeat&&e.key==='Enter'&&holdOn()&&e.target.closest&&e.target.closest('[data-hold]'))e.preventDefault();},true);
  addEventListener('contextmenu',e=>{if(e.target&&e.target.closest&&e.target.closest('[data-hold]')&&holdOn())e.preventDefault();},true);
  return {stop};
 })();

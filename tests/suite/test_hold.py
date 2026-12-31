@@ -82,6 +82,13 @@ with sync_playwright() as p:
     pg.focus("#b")
     pg.keyboard.press("Enter")
     ok("keyboard: a redraw between the two presses does not lose the first", n() == 4, n())
+    # one held Enter auto-repeats: it must never answer "Press again" by itself
+    pg.evaluate("draw('k8')")
+    pg.focus("#b")
+    for _ in range(3):
+        pg.keyboard.down("Enter")
+    pg.keyboard.up("Enter")
+    ok("keyboard: a held Enter does not confirm itself", n() == 4, n())
     # a finger, with the button redrawn under it and lifted early: the lift must still cancel
     cdp = pg.context.new_cdp_session(pg)
     pg.evaluate("draw('k4')")

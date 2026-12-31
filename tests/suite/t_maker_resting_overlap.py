@@ -208,6 +208,10 @@ def scenarios(E):
     run()
     r["sweep_still_resting_cancelled"] = status_of(E, OFF)[0] == "cancelled" and any(m[0] == "DELETE" for m in E.SENT)
     reset(E, two[:1]); rest(E, OFF, kick=past)
+    E._maker_status = lambda oid: ("resting", 2.0)             # part-filled, then cancelled at game time: still a fill
+    run()
+    r["sweep_part_filled_stays_filled"] = status_of(E, OFF)[0] == "filled"
+    reset(E, two[:1]); rest(E, OFF, kick=past)
     E.kalshi_send = boom
     E._maker_status = down
     try:
