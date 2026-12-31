@@ -2,6 +2,89 @@
 
 _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in release" sections folded from docs/changes, newest folds at the top of this file. Includes the shared pool (pool-sharing) client and analysis, recorders and kill switches. Index: `CLAUDE.md`._
 
+### Added in release 2026.12.31.215 (folded from docs/changes)
+
+In plain English: every buy and sell button now needs a press and hold; a few money-safety fixes; new read-only reports; small screen additions. No new kill switch and no new automatic money movement.
+
+**An order Kalshi says is still in progress counts as unknown (#1365)**
+
+Kalshi can answer `409 order_in_progress` when the same order is still being worked on. The app now marks that "check" and never
+sends it again, like a timeout. Before, it read it as "nothing was placed" and a fresh tap could try again.
+
+**Post-release-214 hardening: one account read per pass, standing-order status fixes (issue #1413)**
+
+**Section:** Standing orders (maker) and the panel's overlap guard
+
+All changes are stricter or equal: no new buys, no sizing change, no new switch.
+
+- **One read per pass.** `killer_overlap` takes the pass's `memo` dict and now keeps the pass's one read of Kalshi's positions and combo record in it (`_pass_read`, `POS_MEMO_SECS` = 45), not only a failed read. `maker_pass` and `panel_exec` therefore read each once while the reads succeed, instead of once per resting order or per bet, so a single 429 or the 60 s `POS_COOL` cooldown no longer cancels every resting real order that then reposts. The memo is created inside each pass (never shared across passes) and `pass_reads_forget` drops it after the pass places an order (a standing order posted, or a panel bet claimed before `_buy_panel_bet`), so the next check reads again. An unreadable read still fails closed exactly as before (orders cancelled / bets wait).
+- **`maker_pass` status branch** (`_maker_sync`): an `executed` order with a zero or missing count is recorded as filled in full (its size) with the fill alert, not as cancelled.
+- **`maker_cancel`**: a DELETE that answers 404 with an unreadable status read stays `posted` and is retried; only the status read's own structured not-found (`KalshiRefused`, status 404, code `not_found` / `order_not_found`) counts as gone. Bare 404s and loose text never do.
+- **Sweep**: a `posted` real order whose kick has passed is status-read (and cancelled if still resting) even when its ticker is no longer on screen, so a row whose cancel failed is not counted forever.
+- **`panel_add`**: the saved Add anyway (`over_ok`) widening only covers games of the items added in that call.
+- **Wording**: `BALANCE_UNREAD_MSG` no longer claims it retries on its own (nothing retries an Approve); it says to pull to refresh and tap Approve again. Text only.
+
+Tests: `t_maker_resting_overlap.py` (scenarios and mutants for each standing-order change; the `or True` assert is gone) and `t_panel_overlap.py` (reads per pass, re-read after a buy, widening; mutants).
+
+**A long shot with an unclear buy still says "Check Kalshi" after a reload (#353)**
+
+The Mac now sends the unknown-outcome state with the long-shot cards, so a reload no longer offers "Get price" again on a buy
+that may have gone through. The buy was already refused by the Mac; only the screen was wrong.
+
+**Spread and total bets show the sportsbook line (#482)**
+
+Each spread or total under Best bets now says what the sportsbook has ("Sportsbook total: 172.5"), so you can check the
+Kalshi strike against it at a glance. Display only.
+
+**Panel cards open their game page (#64)**
+
+On a single-game daily panel card, tapping the game line ("Aces at Bees ›") opens that game's page.
+
+**CLV scorecard: league by bet type by timing**
+
+`tools/clv_scorecard.py` (read only) now also lists, pregame only, every league x bet type and league x bet type x hours-before-start
+group with 30+ closing prices, worst closing-line value first, and counts the thinner ones. Nothing the app buys changes.
+
+**CLV scorecard by date** (`tools/clv_scorecard.py`, read only): `--since` and `--until` (both inclusive, `YYYY-MM-DD`) limit the report to the bets of those days, to compare before and after a rule change (release 211 went out 2026-12-18, so `--since 2026-12-19`). Nothing in the app changes.
+
+**Combo price audit** (`tools/combo_price_audit.py`, read only): for finished combos, the all-in price over what Kalshi's own prices gave the picks (the parlay's markup and fees; not a sportsbook comparison), the return that implies and the return made (from the ledger), by leg count, with `--since` / `--until`. Counts, cents and percentages only. Nothing in the app reads it. The 2026-12 combo-edge audit's "book-fair chance" (`p_first`) was Kalshi's price too, not the sharp books'.
+
+**Fee report: which sports series charge something other than the standard fee**
+
+`python3 tools/fee_mult_report.py` (read only, no key). Research note: `docs/research/pro-bettors-round-2.md`.
+
+**Hold to buy and sell**
+
+Every button that places an order now needs a press and hold (about 0.7 s) while it fills: buy a combo, buy a straight bet, an idea
+or a long shot, approve or add to the daily panel, cash out, hedge, sell a single bet, and move money between pots (Pete's choice,
+2026-12-29). A plain tap says "Press and hold". Letting go, sliding away, a new price, or the button being redrawn or disabled
+drops the hold and sends nothing. The old "Tap again" second step is replaced by the hold. A keyboard or VoiceOver press asks to be
+pressed twice. Settings > Appearance > "Hold to buy and sell" puts tapping back (this phone only). No request, guard, cap or Pause
+check changed: the finished hold runs the same button.
+
+**Live, single bets:** "Sell any time: the price comes straight from Kalshi." is now one line under the "Single bets & spreads" heading instead of repeating on every card. A card shows its own line once it has a price. The game page is unchanged.
+
+**Report: how often the $2 minimum bets more than the sizing rule (#329)**
+
+`tools/min_stake_report.py` (read only) groups bought panel bets by how far the $2 minimum rounded them above a quarter of
+Kelly, with the return of each group per dollar staked. Nothing the app buys changes.
+
+**Three small transitions** (display only, `motion11.js`/`.css`): pop-up sheets grow from the spot you tapped, the settings search makes room for a Cancel button while you type, and the share card tilts with the speed of your finger. All stop with reduced motion.
+
+**Release review fixes: a held Enter no longer confirms a buy; part-filled standing orders stay "filled"**
+
+Holding Enter on a Buy, Sell or Approve button auto-repeated into the second "confirm" press. Repeats now do nothing.
+A part-filled standing order cancelled at game time is recorded as filled, not cancelled.
+
+**Fix: waiting take-profit sells recorded no contract count**, so in the sale log a bet that went on to win read as "holding would have paid $0". New fills record the count; old rows are repaired from the ask price, or marked unknown. The loss-cut hold-back ignores these rows as before, so no automatic sale changes. The sale scorecard usually used Kalshi's own ledger record for these bets already.
+
+**Sold versus held report** (`tools/sold_vs_held_report.py`, read only): from the sale log, what selling early and holding would each have returned, average per bet in cents per contract, by the reason for the sale, combos and singles apart, with a range that resamples whole days; a verdict needs 30 bets with at least 5 winners and 5 losers. Counts and cents only. Nothing in the app reads it.
+
+**Every tap answers at once**
+
+"Keep" on a cash-out card and "Show again" under hidden ideas now spin while the Mac answers, ignore a second tap, and say so
+when the Mac can't be reached. Before, nothing showed. Nothing about what gets bought or sold changes.
+
 ### Added in release 2026.12.23.214 (folded from docs/changes)
 
 In plain English: this release tightens the money guards around the overlap line (the limit on how much you will have riding on one game) and improves what the Live page shows.

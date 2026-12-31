@@ -26,6 +26,7 @@
     "live.css",
     "motion4.css",
     "press.css",
+    "hold.css",
     "motion3.css",
     "motion5.css",
     "motion6.css",
@@ -49,12 +50,14 @@
     "ticker.css",
     "phone_game.css",
     "logos.css",
+    "motion11.css",
     "motion10.css",
     "delight.css"
   ],
   "js": [
     "common.js",
     "press.js",
+    "hold.js",
     "betlabel.js",
     "stake.js",
     "live.js",
@@ -105,6 +108,7 @@
     "cheer.js",
     "spectacular.js",
     "friend_wizard.js",
+    "motion11.js",
     "motion10.js",
     "delight.js",
     "boot.js"

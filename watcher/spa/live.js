@@ -111,7 +111,7 @@ function doNow(d,cs){const pend=cs.filter(c=>c.group==='pending');
  return `<h2>Do now <span class="n">${items.length}</span></h2><div class="doit">${items.slice(0,4).map(({c,kind})=>{
   const nums=`<div class="dnums"><div>${c.offer_real?'Offer now':'Likely offer'}<b>${c.offer_real?'':'≈ '}${lm(offNow(c))}</b></div><div>Holding is worth<b>${lm(c.hold_ce!=null?c.hold_ce:c.hold_value)}</b></div>${c.threshold?`<div>Sell at<b>${cents(c.threshold)}+</b></div>`:c.thr_over?`<div>Sell at<b>Not until it pays more</b></div>`:''}<div>You paid<b>${lm(c.cost)}</b></div></div>`;
   if(kind==='sell')return `<div class="dcard"><div><h4>${esc(c.label)}: cash out ${c.verdict==='half'?'half ':''}for ${lm(c.offer)}</h4><p>${esc(c.why||'')}</p>${nums}</div>
-   <div class="dbtns"><button class="btn ghost" data-t="${esc(c.t)}" onclick="openCombo(this.dataset.t)">Details</button><button class="btn ghost" data-t="${esc(c.t)}" onclick="act('keep',this.dataset.t)">Keep</button><button class="btn yes" data-t="${esc(c.t)}" onclick="sell(this.dataset.t)">Cash out</button></div></div>`;
+   <div class="dbtns"><button class="btn ghost" data-t="${esc(c.t)}" onclick="openCombo(this.dataset.t)">Details</button><button class="btn ghost" data-t="${esc(c.t)}" onclick="act('keep',this.dataset.t,this)">Keep</button><button class="btn yes" data-t="${esc(c.t)}" onclick="sell(this.dataset.t)">Cash out</button></div></div>`;
   if(kind==='overpay')return `<div class="dcard"><div><h4>${esc(c.label)}: Kalshi is overpaying, ${lm(c.offer)}</h4><p>That's ${Math.round((c.overpay-1)*100)}% more than the combo is worth at the market's own chances (${lm(c.fair_value)}). Let it ride says hold; the price says sell. Your call.</p>${nums}</div>
    <div class="dbtns"><button class="btn ghost" data-t="${esc(c.t)}" onclick="openCombo(this.dataset.t)">Details</button><button class="btn yes" data-t="${esc(c.t)}" onclick="sell(this.dataset.t)">Cash out</button></div></div>`;
   if(kind==='hedge')return `<div class="dcard warn"><div><h4>${esc(c.label)}: lock in ${lm(c.hedge.locked)} with a hedge</h4><p>One game left. Buying ${esc(short(c.hedge.name))} for ${lm(c.hedge.cost)} pays out whichever side wins.</p>${hedgeNums(c)}<p class="hnote">Dismiss hides this for today. It comes back if the hedge price or the amount it locks in changes by 20% and at least 50¢.</p></div>
@@ -187,7 +187,7 @@ function singlesLive(d){const all=d.singles||[];
  const ss=all.filter(x=>S.filter==='all'||S.filter==='done'?true:S.filter==='live'?x.state==='live':x.sport===S.filter);
  if(!all.length)return '';
  return `${foldHead('singles','Single bets &amp; spreads',all.length,'','margin-top:22px')}
- ${foldB('singles')}${ss.some(x=>x.worth!=null&&x.cost>0)?chgBar():''}<div class="tbl stbl"><div class="thead"><div>Bet</div><div>Game</div><div class="num">Paid</div><div class="num">Pays</div><div class="num">Chance</div><div class="num">Worth now</div><div></div></div>
+ ${foldB('singles')}${ss.some(x=>x.worth!=null&&x.cost>0)?chgBar():''}${ss.some(ssCan)?`<div class="ssnote">${SS_IDLE}</div>`:''}<div class="tbl stbl"><div class="thead"><div>Bet</div><div>Game</div><div class="num">Paid</div><div class="num">Pays</div><div class="num">Chance</div><div class="num">Worth now</div><div></div></div>
  ${ss.map(rowSingle).join('')||'<div class="empty" data-ic="🗒️"><b>Nothing here</b>No single bets or spreads in this view.</div>'}</div>
  ${foldE()}`;}
 const cents=x=>'$'+(+x).toFixed(2);   /* sell lines in cents: lm() rounds $12.70 up to "$13" (#371) */
@@ -290,10 +290,11 @@ async function ask(t){S.busy[t]=true;S.open[t]=true;renderLive();const r=await a
  hap(r.ok?'success':'error');if(!r.ok)toast(r.msg||'No offer came in.');await load('live',true);}
 function sell(t){const c=(S.live.combos||[]).find(x=>x.t===t);if(!c)return;if(fbHold(t))return;
  modal(`<h3>Cash out ${esc(c.label)} for ${lm(c.offer)}?</h3><p>You paid ${lm(c.cost)} (${lsm(c.offer-c.cost)}). If you hold instead: ${pct(c.p)} chance of ${lm(c.pays)}. Kalshi's offer only lasts a few seconds.</p>
- <div class="row"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn yes" id="sellgo" data-t="${esc(t)}" onclick="doSell(this.dataset.t)">Cash out</button></div>`);}
+ <div class="row"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn yes" id="sellgo" data-hold="sell:${esc(t)}:${esc(c.offer)}" data-t="${esc(t)}" onclick="doSell(this.dataset.t)">Cash out</button></div>`);}
 async function doSell(t){return fbSell(t);}   // press.js: pending, result, one tap at a time
-async function hedge(t){const c=(S.live.combos||[]).find(x=>x.t===t);if(!c||!c.hedge){toast('That hedge is no longer available.',4000);return;}if(fbHold(t))return;modal(`<h3>Hedge ${esc(c.label)}?</h3><p>Buys the other side of its last game for about ${lm(c.hedge.cost)}, so you collect about ${lm(c.hedge.locked)} whichever team wins.</p><div class="row"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn acc" data-t="${esc(t)}" onclick="fbHedge(this)">Place hedge</button></div>`);}
-async function act(a,t){const r=await api('/app/api/act',{a,t});if(r.msg)toast(r.msg);load('live',true);}
+async function hedge(t){const c=(S.live.combos||[]).find(x=>x.t===t);if(!c||!c.hedge){toast('That hedge is no longer available.',4000);return;}if(fbHold(t))return;modal(`<h3>Hedge ${esc(c.label)}?</h3><p>Buys the other side of its last game for about ${lm(c.hedge.cost)}, so you collect about ${lm(c.hedge.locked)} whichever team wins.</p><div class="row"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn acc" data-t="${esc(t)}" data-hold="hedge:${esc(t)}:${esc(c.hedge.cost)}:${esc(c.hedge.locked)}" onclick="fbHedge(this)">Place hedge</button></div>`);}
+async function act(a,t,b){if(b&&b.disabled)return;btnBusy(b);const r=await api('/app/api/act',{a,t}).catch(()=>null);   // the button answers at once; the Mac can take a moment
+ if(!r){btnState(b,false);toast('Couldn\'t reach the Mac. Try again.',4000,'bad');return;}btnState(b,r.ok!==false);if(r.msg)toast(r.msg);load('live',true);}
 
 /* ---- Live motion (package M2). Display only: it reads what the page already drew and adds motion on top; it never changes a
    number, a price, a bet or a sale, and an error in here is swallowed. Only transform and opacity (see live.css, --dur-* tokens).

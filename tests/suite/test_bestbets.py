@@ -45,7 +45,7 @@ ITEMS = [
     {"id": "line:KXNBASPREAD-26NOV22GGGHHH-GGG3", "kind": "line", "code": "nba", "icon": "🏀", "league": "NBA", "game": "Gnus at Hogs",
      "pick": "Gnus win by 3.5+ (Gnus at Hogs)", "ticker": "KXNBASPREAD-26NOV22GGGHHH-GGG3", "i": None, "kick": time.time() + 9000,
      "price": .4, "fair": .5, "chance": .5, "edge": .0745, "stake": 6.0, "ev": 0.71, "route": "hold", "p_exit": .2, "win": .5,
-     "exit_mins": None, "exposure": None, "legs": []},
+     "exit_mins": None, "exposure": None, "legs": [], "kind_of": "spread", "book_line": -4.5},   # (#482)
     {"id": "combo:a+b", "kind": "combo", "code": "nba", "icon": "🏀", "league": "NBA", "game": "", "pick": "Kites to beat Owls + Moths to beat Newts",
      "ticker": "KXNBAGAME-26NOV22KKKLLL-KKK", "i": 1, "kick": time.time() + 7200, "price": None, "fair": None, "chance": .37,
      "edge": .08, "stake": 4.0, "ev": 0.44, "route": "hold", "p_exit": .1, "win": .37, "exit_mins": None,
@@ -102,7 +102,7 @@ with sync_playwright() as pw:
         t0, t1, t2 = (r["t"] for r in rs)
         for want in ("Aces to beat Bees", "Aces vs Bees", "50¢", "58%", "5.9¢", "$12", "+$1.84", "Likely to cash out early for a profit: 62%", "41 min"):
             if want.lower() not in t0.lower(): bad(f"{tag}: single row should show {want!r}: {t0[:300]!r}")
-        for want in ("Spread / total", "Gnus win by 3.5+", "Profit if it holds: 50% to win", "+$0.71"):
+        for want in ("Spread / total", "Gnus win by 3.5+", "Profit if it holds: 50% to win", "+$0.71", "Sportsbook spread (home team): -4.5"):
             if want.lower() not in t1.lower(): bad(f"{tag}: spread row should show {want!r}: {t1[:300]!r}")
         for want in ("Combo", "Price it", "7 of your 9 open combos", "heavy", "stake is cut", "+$0.44"):
             if want.lower() not in t2.lower(): bad(f"{tag}: combo row should show {want!r}: {t2[:300]!r}")

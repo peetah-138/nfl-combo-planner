@@ -107,7 +107,8 @@ const HSWC='button,.chip,[role=tab],[role=button]';
 /* the 64px "too big a surface" limit is the --hit touch token (44px) x 16/11, read once from the page's css */
 const HSWTALL=(()=>{try{const v=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hit'));return Math.round((v>0?v:44)*16/11);}catch(e){return 64;}})();
 function hswBig(el){if(el.matches('[data-hsw="1"]'))return false;const w=el.offsetWidth,h=el.offsetHeight;if(!w&&!h)return null;return h>HSWTALL||!el.matches(HSWC)&&w>innerWidth*.7;}   // data-hsw=1: the Test haptics card's N button always keeps its switch
-function hswOk(el){return !(el.classList.contains('hsw')||el.querySelector(':scope>.hsw')||el.closest(HSWNO)||el.querySelector(HSWIN));}
+/* a held button gets no switch: the hold ends with its own tick, and a switch would flip on a plain lift */
+function hswOk(el){if(el.hasAttribute('data-hold')&&typeof holdOn==='function'&&holdOn())return false;return !(el.classList.contains('hsw')||el.querySelector(':scope>.hsw')||el.closest(HSWNO)||el.querySelector(HSWIN));}
 function hswPut(el){const i=document.createElement('input');i.type='checkbox';i.setAttribute('switch','');i.className='hsw';i.tabIndex=-1;i.setAttribute('aria-hidden','true');
  el.insertBefore(i,el.firstChild);}
 const HSWP=new Set();let hswF=0,hswN=0;

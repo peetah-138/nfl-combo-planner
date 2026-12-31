@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.23.214"
+VERSION = "2026.12.31.215"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -17279,7 +17279,7 @@ def _order_fail(r, what, o=None):
     code, msg = body_words(r)
     st = r.status_code
     _log_once(("order", what, st, code), f"Kalshi {what} refused: status={st} code={code} message={msg[:160]!r}")
-    if st == 408 or st >= 500 or code == "order_already_exists":
+    if st == 408 or st >= 500 or code in ("order_already_exists", "order_in_progress"):   # in progress: the same order is still being worked on
         raise OrderUnknown(f"HTTP {st}" + (f" {code}" if code else ""))
     restricted = what == "order" and note_refusal(st, code, msg, "order", "sell" if (o or {}).get("reduce_only") else None)
     if restricted:                                            # the account or region: Kalshi's words, in full
@@ -21750,22 +21750,24 @@ def maker_open(mode=None):
     return store_rows(q + (" and mode=?" if mode else ""), (mode,) if mode else ())
 
 
+NOT_FOUND_CODES = ("not_found", "order_not_found")
+
+
 def _is_404(e):
-    """A structured 404 only: .status == 404 (KalshiRefused), or a hub-relayed plain error ending in "(404)". Never matches loose text."""
-    if e is None:
-        return False
-    if getattr(e, "status", None) == 404 and isinstance(e, RuntimeError):
-        return True
-    return type(e) is RuntimeError and re.search(r"\(404\)\s*$", str(e)) is not None
+    """Kalshi's structured "no such order" answer only: a KalshiRefused with .status == 404 AND a not-found code. A bare
+    404, a relayed plain error ending in "(404)" or loose text never counts (a proxy or gateway can 404 too)."""
+    return (isinstance(e, RuntimeError) and getattr(e, "status", None) == 404
+            and str(getattr(e, "code", "") or "").lower() in NOT_FOUND_CODES)
 
 
 def _maker_gone(order_id, err=None, n=1):
-    """(gone, filled): gone is True only when Kalshi says the order is no longer resting (canceled, executed, expired) or
-    answers a structured 404; anything else, or an unreadable answer, is (False, 0): treated as still live, fails closed."""
+    """(gone, filled): gone is True only when the STATUS READ says the order is no longer resting (canceled, executed,
+    expired) or answers a structured not-found; anything else, or an unreadable answer, is (False, 0): treated as still
+    live, fails closed. A failed DELETE's own 404 (`err`) is not proof: with the status unreadable the order stays posted."""
     try:
         st, filled = _maker_status(order_id)
     except Exception as err2:
-        return (_is_404(err2) or _is_404(err)), 0
+        return _is_404(err2), 0
     if st == "executed":
         return True, filled or float(n or 1)                   # executed means it filled, even if the count is missing
     if st in ("canceled", "cancelled", "expired"):
@@ -21852,6 +21854,30 @@ def maker_retry_pass(book_snap, alert=None, log=print):
     return maker_pass(games, book_snap, alert, log)
 
 
+def _maker_sync(row, pick, fair_now, now, alert, did):
+    """Read one real standing order's status and record it: a new fill is saved (and told), and an order Kalshi says is
+    over (executed, canceled, expired) is closed: "filled" when any of it filled, else "cancelled". An executed order
+    with a zero or missing count counts as filled in full (its size), never as cancelled. Returns True when it is over.
+    An unreadable status changes nothing (False)."""
+    try:
+        st, filled = _maker_status(row["order_id"])
+    except Exception:
+        st, filled = "", 0
+    got = filled or (float(row.get("n") or 1) if st == "executed" else 0)
+    if got > (row.get("filled") or 0):
+        store_x("update maker set filled=?, updated=? where rowid=?", (got, now, row["rowid"]))
+        row["filled"] = got                        # a cancel right after this must not record the order as never filled
+        if alert:
+            _alert(alert, f"✅ Standing order filled: {got:g} {pick} at {row['price'] * 100:.0f}¢ "
+                          f"(fair {fair_now:.0%}). Auto standing order.", "cash", "/")
+        did.append(f"filled {pick}")
+    if st in ("executed", "canceled", "cancelled", "expired"):
+        store_x("update maker set status=?, updated=? where rowid=?",
+                ("filled" if max(got, row.get("filled") or 0) > 0 else "cancelled", now, row["rowid"]))
+        return True
+    return False
+
+
 def maker_pass(games, book_snap, alert=None, log=print):
     """Keep standing buy orders a few cents under fair for the league on screen: post, re-price when the
     fair chance moves, cancel near game time or on news, and record fills. Watch mode only simulates."""
@@ -21868,6 +21894,9 @@ def maker_pass(games, book_snap, alert=None, log=print):
     for row in maker_open():
         x = sides.get(row["ticker"])
         if x is None:
+            if row["mode"] == "on" and row.get("status") == "posted" and row.get("order_id") and 0 < (row.get("kick") or 0) < now:
+                if not _maker_sync(row, row.get("pick") or row["ticker"], row["fair"], now, alert, did):   # its game started and it is
+                    maker_cancel(row, "game started", log)       # not on screen: read what Kalshi says, else cancel it (never counted forever)
             continue
         kick = row.get("kick") or 0
         fair_now = x.get("fair") or row["fair"]
@@ -21876,19 +21905,7 @@ def maker_pass(games, book_snap, alert=None, log=print):
         except Exception:
             fresh = False
         if row["mode"] == "on":
-            try:
-                st, filled = _maker_status(row["order_id"])
-            except Exception:
-                st, filled = "", 0
-            if filled > (row.get("filled") or 0):
-                store_x("update maker set filled=?, updated=? where rowid=?", (filled, now, row["rowid"]))
-                if alert:
-                    _alert(alert, f"✅ Standing order filled: {filled:g} {x['pick']} at {row['price'] * 100:.0f}¢ "
-                                  f"(fair {fair_now:.0%}). Auto standing order.", "cash", "/")
-                did.append(f"filled {x['pick']}")
-            if st in ("executed", "canceled", "cancelled", "expired"):
-                store_x("update maker set status=?, updated=? where rowid=?",
-                        ("filled" if (filled or 0) > 0 else "cancelled", now, row["rowid"]))
+            if _maker_sync(row, x["pick"], fair_now, now, alert, did):
                 continue
         else:                                          # watch: filled only if Kalshi's ask went a cent under our
             ask = x.get("p")                           # price (traded through it): touching it says nothing about
@@ -21979,6 +21996,7 @@ def maker_pass(games, book_snap, alert=None, log=print):
             try:
                 oid = _maker_post(x["ticker"], n, price, kick - MAKER["cancel_mins"] * 60)
                 status = "posted"
+                pass_reads_forget(ov_memo)              # an order went out: the next check reads the account again
             except Exception as err:
                 log("standing order not posted:", err)
                 continue
@@ -23984,7 +24002,39 @@ def idea_game_leg(t):
                     "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if sc and sc.get("me") is not None else None,
                     "note": "", "short": "", "idea": True,
                     "starts": when_label(dt.datetime.fromtimestamp(li["kick"], dt.timezone.utc)) if li.get("kick") and not on else ""}
-    return None
+    return panel_game_leg(t)
+
+
+def panel_game_leg(t):
+    """(#64) The same top block for a game on today's panel, so a panel card can open its game page (display only; only
+    a ticker on today's panel). None when the panel doesn't name it or can't be read."""
+    try:
+        items = (panel_get("real") or {}).get("items") or []
+        c, leg = next(((c, l) for c in items for l in c.get("legs") or [] if l.get("ticker") == t), (None, None))
+        if not leg:
+            return None
+        pick = str(leg.get("pick") or "")
+        m = re.search(r"\((.*)\)$", pick)
+        game = c.get("game") or leg.get("game") or (m.group(1) if m else "")
+        plain = pick[:m.start()].strip() if m else pick
+        kind = "total" if "TOTAL-" in t else "spread" if "SPREAD-" in t else "win"
+        sides = [s for s in re.split(r" at | vs ", game) if s]
+        name = max((s for s in sides if plain.startswith(s)), key=len, default=plain)
+        opp = next((s for s in sides if s != name), "") if name in sides else str(c.get("opp") or "")
+        if kind == "total":
+            name, opp = game or plain, ""
+        kick = leg.get("kick") or c.get("kick")
+        on = bool(c.get("live") or (kick and kick <= time.time()))
+        sc = display_score({"ticker": t})
+        return {"ticker": t, "t": t, "name": name, "opp": opp, "sport": ticker_sport(t) or "", "kind": kind,
+                "label": plain, "state": "live" if on else "pre", "phase": "", "res": None,
+                "chance": c.get("chance") if len(c.get("legs") or []) == 1 and not on else None, "live": None,
+                "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if sc and sc.get("me") is not None else None,
+                "note": "", "short": "", "idea": True,
+                "starts": when_label(dt.datetime.fromtimestamp(kick, dt.timezone.utc)) if kick and not on else ""}
+    except Exception as err:
+        console_note(f"panel game page: {type(err).__name__}: {err}")
+        return None
 
 
 def idea_describe(row):
@@ -27185,7 +27235,8 @@ def panel_approve(ids=None, view="all", at=None, stakes=None):
 
 
 BALANCE_UNREAD_MSG = ("The Mac couldn't read your Kalshi balance, so this panel's bet sizes would be a guess. Nothing "
-                      "was approved or bought; it tries again on its own once the balance reads.")
+                      "was approved or bought. Nothing retries your Approve on its own: once the balance reads, pull to refresh and "
+                      "tap Approve again.")
 
 
 # A panel bet in one of these states is riding, being bought, or was turned down by Kalshi at buy time today: it's
@@ -27585,7 +27636,32 @@ def _positions_read():
     return pos
 
 
-def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=None):
+POS_MEMO_SECS = 45     # a pass's remembered positions / combo record are re-read when older than this (a long pass never leans on a stale read)
+
+
+def _pass_read(memo, key, read):
+    """One read per pass: `memo` is the dict a single pass keeps (never shared between passes). The first call reads and
+    remembers the answer; later calls in the same pass reuse it while it is POS_MEMO_SECS old or less. A read that raises
+    is not remembered here (the caller's memo["unread"] ends the pass's reads). Without a memo: a fresh read every time."""
+    if memo is None:
+        return read()
+    hit = memo.get(key)
+    if hit and time.time() - hit[0] <= POS_MEMO_SECS:
+        return hit[1]
+    val = read()
+    memo[key] = (time.time(), val)
+    return val
+
+
+def pass_reads_forget(memo):
+    """After a pass places an order (or may have), drop its remembered positions and combo record so the next check
+    reads them again. The failed-read flag stays."""
+    if memo is not None:
+        memo.pop("pos", None)
+        memo.pop("bets", None)
+
+
+def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=None, memo=None):
     """game_exposure for a killer deal, every source read strictly (raises when any can't be read): Kalshi's combos
     (cap_bets: fresh, or the last good read ≤ CAP_READ_AGE), every single/spread/total position (read now), today's
     panel, the standing orders out there (mode on, posted), and killer deals bought (or 'check', or still 'buying')
@@ -27593,9 +27669,9 @@ def killer_exposure(now=None, exclude_panel_id=None, held=None, exclude_maker=No
     is left out, so the bet being checked never counts against its own game, and so are the other items still only
     `scheduled`: bets are bought one at a time, so each counts once it is buying, and the higher-ranked one goes first."""
     now = now or time.time()
-    bets = cap_bets(now)
+    bets = _pass_read(memo, "bets", lambda: cap_bets(now))
     singles = []
-    for p in _positions_strict():
+    for p in _pass_read(memo, "pos", _positions_strict):
         t = p.get("ticker") or p.get("market_ticker")
         if t and not is_combo(t) and abs(float(p.get("position_fp") or p.get("position") or 0)) > 0.005:
             singles.append({"t": t, "event": "", "cost": dollars(p, "market_exposure") or dollars(p, "total_traded"),
@@ -27645,7 +27721,8 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, al
     count. `memo`: a dict the caller keeps for one pass; once a read failed in it, the rest of that pass is treated as
     unreadable without reading again (only ever stricter). `allowed` ({game: [n, risk]}, the panel only): Pete's own Add
     anyway on this bet; that game passes while its open bets and dollars are no higher than that.
-    `exclude_maker` (#1404): a resting standing order's ticker; that order is not counted against its own game."""
+    `exclude_maker` (#1404): a resting standing order's ticker; that order is not counted against its own game.
+    `memo` also holds the pass's one read of the positions and the combo record (_pass_read), so a pass reads each once."""
     try:
         on, n_max, pct = overlap_settings()
     except Exception:
@@ -27660,6 +27737,8 @@ def killer_overlap(legs, who="killer deal", exclude_panel_id=None, memo=None, al
             kw["exclude_panel_id"] = exclude_panel_id
         if exclude_maker is not None:
             kw["exclude_maker"] = exclude_maker
+        if memo is not None:
+            kw["memo"] = memo
         ex = killer_exposure(**kw)
         base = _overlap_base(strict=True)
         if base is None:
@@ -27723,7 +27802,7 @@ def panel_add(ids, view, stakes=None, allow=None):
         active = [c for c in cur["items"] if c.get("state") in ("scheduled", "buying", "bought", "check")]
         used, used_f = _busy_of(active)
         room = float(cur.get("budget") or CFG.get("panel_budget", PANEL["budget"])) - sum(c["stake"] for c in active)
-        added, skipped = [], []
+        added, skipped, added_games = [], [], set()
         mid_buy = set().union(*[games(i) for i in cur["items"] if i.get("state") == "buying"], set())
         for c in src["items"]:
             old = _item(cur, c["id"])
@@ -27770,12 +27849,13 @@ def panel_add(ids, view, stakes=None, allow=None):
             cur["items"].append(dict({k: v for k, v in c.items() if k != "buy_at"}, state="scheduled",
                                      origin="extra" if view == "extra" else "added"))   # for the profit scoreboard
             added.append(c["legs"][0]["pick"])
+            added_games |= games(c)
         msg["added"], msg["skipped"] = added, skipped
         waiting = [i for i in cur["items"] if i.get("state") == "scheduled"]
         for i in waiting:                                 # panel bets waiting together on a game (this tap's too) were seen
             for k, v in (i.get("over_ok") or {}).items():         # at the tap: whichever is bought first, the other still goes
-                if k not in allowed:                      # #1404: only the games THIS call's tap covers; a later add without a tap
-                    continue                              # (full auto, another view) never widens an earlier Add anyway
+                if k not in allowed or k not in added_games:   # #1404: only the games THIS call's tap covers AND this call added a
+                    continue                              # bet on; a later add without a tap (full auto, another view) never widens an earlier Add anyway
                 v[2] = sorted(set(v[2]) | {o["id"] for o in waiting if o["id"] != i["id"] and k in games(o)
                                            and not (len(o.get("legs") or []) == 1 and o["legs"][0].get("ticker") in held)})
         msg["in"] = {c["id"] for c in cur["items"] if c["id"] in ids and c.get("state") in PANEL_TRIED}
@@ -28498,6 +28578,7 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                 continue
             refusal_take()                                  # forget any older refusal on this thread
             unread_take()
+            pass_reads_forget(ov_memo)                      # an order may go out: the next bet's check reads the account again
             try:
                 ok, note, d = _buy_panel_bet(dict(c, **upd))
             except Exception as err:
@@ -30410,8 +30491,8 @@ def cell_skip_filter(items, now=None):
 
 # ---- (combo edge) Full auto's combo buys: a longshot floor, a calibrated after-fee edge bar and a de-burst. MONEY, skip-only.
 # Why: the week of 12-11..12-18 bought 25 of 46 pregame combos 6-24h before the start, in bursts a few seconds apart, and every one of the 45
-# settled combos paid more (fees in) than the book-fair chance it was bought on (p_first is the sharp books' devigged chance from attach_fair,
-# the cost is the ledger's cost + fees), so there was no edge after fees. The old bar (combo_cutoff, 95% of fair) accepts about -5% BEFORE fees.
+# settled combos paid more (fees in) than p_first (the chance from Kalshi's OWN prices when the watcher first saw the combo, not the sharp
+# books': the watcher runs attach_fair with an empty book; the cost is the ledger's cost + fees), so it paid the markup and fees over Kalshi. The old bar (combo_cutoff, 95% of fair) accepts about -5% BEFORE fees.
 # ONE kill switch `combo_edge_off` (default False; True, junk or an unreadable settings file = off = exactly the old behaviour):
 #  (a) longshot floor (from the 584-bet study: we lose by WHICH bets, about -42% on prices under 0.30): a combo priced under a floor (0.22 to start,
 #      springing between 0.15 and 0.30 on the decayed return of the cheap combos that settled, real, paper and lab) is left out.
@@ -38269,6 +38350,9 @@ def ticker_game_of(t):
     return parts[1] if len(parts) >= 2 else ""
 
 
+# the sale log's reasons for a waiting take-profit fill (the log's `by` holds the device, so these are how such rows are known)
+RESTING_WHYS = ("a waiting take-profit sell filled on Kalshi", "the combo test sell filled")
+
 def _tk_sale_row(r):
     res, why, by = str(r.get("result") or ""), str(r.get("why") or "").lower(), str(r.get("by") or "").lower()
     t = r.get("ticker") or ""
@@ -38685,6 +38769,17 @@ def sale_import():
     return n
 
 
+def sale_pays_repair():
+    """Record-only repair. Waiting take-profit fills were logged without a contract count, so a winner was saved as "holding
+    would have paid 0". The count is the sale money over the ask; where it can't be worked out, held is unknown. Safe to rerun."""
+    if STORE.get("sell_live"):
+        store_x("update sell_log set pays=round(offer/ask, 2) where result='sold' and why in (?, ?) and coalesce(pays, 0)=0 "
+                "and ask > 0 and offer > 0", RESTING_WHYS)
+    store_x("update sell_log set held=round(pays*coalesce(frac, 1), 2) where result='sold' and why in (?, ?) and outcome='won' "
+            "and pays > 0 and (held is null or held=0)", RESTING_WHYS)
+    store_x("update sell_log set held=null where result='sold' and outcome='won' and coalesce(pays, 0)=0 and held=0")
+
+
 def sale_outcomes(now=None, every=600):
     """Follows sold bets until their games are over and records what holding would have paid (#115): Kalshi's public
     market result, one batched read for at most 200 markets, every 10 minutes. No key, nothing bought or sold.
@@ -38697,6 +38792,7 @@ def sale_outcomes(now=None, every=600):
     SALE_OUT["at"] = now
     _ledger_table()
     sale_import()
+    sale_pays_repair()
     since = now - SALE_FOLLOW_DAYS * 86400
     a = store_rows("select rowid as id, ticker, side, pays, frac from sell_log where result='sold' and outcome is null "
                    "and ts > ? and ts < ?  order by ts", (since, now - 600))
@@ -38724,6 +38820,8 @@ def sale_outcomes(now=None, every=600):
         if got:
             won = got == (r["side"] or "yes")
             held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
+            if won and not r["pays"]:
+                held = None                        # a win with no recorded contracts is unknown, never "holding paid nothing"
             store_x("update sell_log set outcome=?, held=?, done=? where rowid=?",
                     ("void" if got == "void" else "won" if won else "lost", None if got == "void" else held, now, r["id"]))
             n += 1
@@ -39065,7 +39163,7 @@ def sell_scorecard(rows=None, now=None):
             p["why"] = s["why"] or p["why"]
             for k in ("offer", "pays_frac"):
                 p[k] += s[k] if k == "offer" else (s["pays"] or 0) * (s["frac"] or 1.0)
-            p["held"] = None if p["held"] is None or s.get("outcome") in (None, "void") else p["held"] + (s["held"] or 0)
+            p["held"] = None if p["held"] is None or s.get("outcome") in (None, "void") or s["held"] is None else p["held"] + s["held"]
         else:
             per[t] = dict(s, offer=s["offer"] or 0, pays_frac=(s["pays"] or 0) * (s["frac"] or 1.0),
                           held=s["held"] if s.get("outcome") not in (None, "void") else None)
@@ -48368,6 +48466,8 @@ def _ecg_league_of(tickers):
 def _lcs_sale_per(r):
     """What a logged sale got per contract of payout, after fees (the same footing as the sale bar), or None."""
     try:
+        if r.get("why") in RESTING_WHYS:       # these never counted here (they had no count); keeping it so leaves the loss-cut
+            return None                        # hold-back's evidence, which can change automatic sales, exactly as it was
         se = knob_sale_expect(r)
         n = float(r.get("pays") or 0) * float(r.get("frac") or 1.0)
         v = (float(se[0]) if se else float(r.get("offer") or 0)) / n if n > 0 else None
@@ -49591,7 +49691,7 @@ def _lcs_rows(now):
                       "and would_veto=1 and out in (0,1) and ts > ? and frac > ? order by ts",   # an unknown clock (NULL) counts as late: not read
                       (since, 1 - LCS["late_elapsed"] + 1e-9))
     sales = {}
-    for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
+    for r in store_rows("select ts, ticker, kind, why, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
                         "where result='sold' and ts > ? order by ts", (since,)):
         sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
@@ -56538,7 +56638,8 @@ def best_bets_feed(games, lines, combos, now=None, limit=BEST_MAX, fair_at=None)
                             "chance": x["fair"], "edge": x["edge"], "stake": round(x["stake"] * k, 2), "ev": round(x["exp"] * k, 2),
                             "route": x.get("route"), "p_exit": x.get("p_exit"), "win": x.get("win"), "exit_mins": x.get("exit_mins"),
                             "n": x.get("n"), "capped": x.get("capped"), "min_edge": x.get("min_edge"),
-                            "avg": x.get("avg"), "exposure": _best_exposure(lg_)})
+                            "avg": x.get("avg"), "kind_of": x.get("kind"), "book_line": x.get("book_line"),   # (#482) display only
+                            "exposure": _best_exposure(lg_)})
             except Exception as err:
                 console_note(f"best bets line: {type(err).__name__}: {err}")
         pool = cands[:BEST_LOOK]
@@ -65708,7 +65809,7 @@ def rts_finish(coid, status, filled, now, note=""):
             ce = float(tr.get("cost_each") or 0)
             log_decision({"ticker": tk, "result": "sold", "why": "a waiting take-profit sell filled on Kalshi", "kind": "single", "side": "yes",
                           "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
-                          **({"price_unknown": True} if price <= 0 else {})})     # unknown price: still a "sold" row, so the daily cap counts it
+                          **({"pays": round(delta, 2)} if price > 0 else {"price_unknown": True})})     # unknown price: still a "sold" row, so the daily cap counts it
             rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
             RTS_ST.setdefault("fill_at", {})[tk] = now                    # the positions read can lag a fill: no new ask on this market until it has caught up
             ACCT_CACHE["at"] = 0
@@ -66109,7 +66210,8 @@ def rts_probe(now, d):
                 rts_mut(lambda dd: dd["probe"].update(state="done", status=st))
                 if fl:                                                      # it filled at the far price: a sale, counted like any other
                     log_decision({"ticker": tk, "result": "sold", "why": "the combo test sell filled", "kind": "combo", "side": "yes",
-                                  "offer": round(RTS["probe_price"] * fl, 4), "cost": round(p["cost"] / p["n"] * fl, 4), "frac": 1.0, "by": "resting"})
+                                  "offer": round(RTS["probe_price"] * fl, 4), "cost": round(p["cost"] / p["n"] * fl, 4), "pays": round(fl, 2),
+                                  "frac": 1.0, "by": "resting"})
             except Exception as err:
                 rts_err("probe-cancel")
                 rts_probe_row(tk, "cancel", ok=False, status=getattr(err, "status", None), code=getattr(err, "code", ""),

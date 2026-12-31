@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.23.214"
+WATCHER_VERSION = "2026.12.31.215"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
@@ -4080,11 +4080,20 @@ def webapp_main():
         snap = {e: [dict(x) for x in sd] for e, sd in (games or {}).items()}
         threading.Thread(target=longshots_work, args=(lg, snap), daemon=True).start()
 
+    def ls_unsure(r):
+        """(#353) This long shot's buy had an unknown outcome: the card says Check Kalshi after a reload too. Read only; an
+        unreadable ledger leaves the card as before (the buy itself still refuses it)."""
+        try:
+            return bool(A.rfq_unsure(kind="buy", legs=[l["ticker"] for l in r["legs"]]))
+        except Exception:
+            return False
+
     def ls_view(lg):
         got = LS.get(lg) or {}
         info = got.get("info") or {}
         bought = owned_sets()
-        return {"recs": [dict(r, bought=frozenset(l["ticker"] for l in r["legs"]) in bought) for r in got.get("recs") or []],
+        recs = [dict(r, bought=frozenset(l["ticker"] for l in r["legs"]) in bought) for r in got.get("recs") or []]
+        return {"recs": [dict(r, check=True) if not r["bought"] and ls_unsure(r) else r for r in recs],
                 "why": info.get("why"), "busy": lg in LS_BUSY, "at": got.get("at"), "looked": info.get("looked") or 0,
                 "quoted": info.get("quoted") or 0}
 

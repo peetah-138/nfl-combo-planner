@@ -7,9 +7,11 @@
    he holds); the sheet says so calmly. Nothing here sells by itself. */
 S.sellq=S.sellq||{};
 function ssAge(at){const s=Math.max(0,Math.round(Date.now()/1000-at));return s<5?'just now':s<60?s+'s ago':Math.round(s/60)+' min ago';}
-function ssActs(x){if(x.res||!(x.state==='live'||x.state==='pre'))return '';const p=S.sellq[x.t],busy=S.ssBusy&&S.ssBusy[x.t];
- const line=p?(p.ok?`Kalshi bid <b>${Math.round(p.bid*100)}¢</b> · sell now for <b>${m2(p.got)}</b> after the fee${p.thin?' · <span class="down">thin market</span>':''} · ${ssAge(p.at)}`:`<span class="down">${esc(p.msg||'No price right now.')}</span>`):'Sell any time: the price comes straight from Kalshi.';
- return `<div class="sacts" onclick="event.stopPropagation()"><span class="s">${line}</span>
+const SS_IDLE='Sell any time: the price comes straight from Kalshi.';   /* Live says it once for the list; a card's own line waits for a price */
+function ssCan(x){return !x.res&&(x.state==='live'||x.state==='pre');}
+function ssActs(x){if(!ssCan(x))return '';const p=S.sellq[x.t],busy=S.ssBusy&&S.ssBusy[x.t];
+ const line=p?(p.ok?`Kalshi bid <b>${Math.round(p.bid*100)}¢</b> · sell now for <b>${m2(p.got)}</b> after the fee${p.thin?' · <span class="down">thin market</span>':''} · ${ssAge(p.at)}`:`<span class="down">${esc(p.msg||'No price right now.')}</span>`):SS_IDLE;
+ return `<div class="sacts" onclick="event.stopPropagation()"><span class="s${p?'':' idle'}">${line}</span>
   <button class="btn ghost sm" data-ssp="${esc(x.t)}" ${busy?'disabled':''} onclick="event.stopPropagation();ssPrice(this.dataset.ssp,this)">${busy?'<span class="spin" aria-hidden="true"></span> Asking…':'Get new price'}</button>
   <button class="btn yes sm" data-sss="${esc(x.t)}" onclick="event.stopPropagation();ssOpen(this.dataset.sss)">Sell${p&&p.ok?' '+m2(p.got):''}</button></div>`;}
 function ssFind(t){const d=S.live||{};return (d.singles||[]).find(x=>x.t===t)||null;}
@@ -51,7 +53,7 @@ function ssPaint(){const s=S.ss,box=$('#ssx');if(!s||!box)return;
   ${s.fail?`<div class="sbw sbx" data-w="failed"><i>✕</i><span>${esc(s.fail)}</span></div>`:''}
   <div class="sbgo"><button class="btn ghost" onclick="ssClose()">Keep it</button>${dead||s.fail||q.used?`<button class="btn acc pri" id="sssell" onclick="ssQuote()">Get a fresh price</button>`:
    q.blocked?`<button class="btn pri" id="sssell" disabled>Can't sell this now</button>`:
-   `<button class="btn qb pri ${ok?'yes':'warn'}" id="sssell" onclick="ssSell(this)">${qBar(q)}${ok?'Sell':'Sell anyway'} for ${m2(q.got)}</button>`}</div>
+   `<button class="btn qb pri ${ok?'yes':'warn'}" id="sssell" data-hold="ss:${esc(q.t)}:${esc(q.q)}:${esc(q.got)}" onclick="ssSell(this)">${qBar(q)}${ok?'Sell':'Sell anyway'} for ${m2(q.got)}</button>`}</div>
   <div class="sbleft">${dead||s.fail||q.used?'Prices move. Get a fresh one to sell.':`Price good for <span class="sbs">${left}</span>s · sells now at ${Math.round(q.px*100)}¢ or better, or not at all`}</div>`;
  rollNums(box);}
 async function ssSell(b){const s=S.ss,q=s&&s.q;if(!q||s.sending||b.disabled)return;

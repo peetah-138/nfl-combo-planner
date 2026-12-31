@@ -242,9 +242,9 @@ or the bars spring = off or the old behaviour) is wired in **all six places**, o
   into `develop`; comments on #83; and keeps `CLAUDE.md` / `ROADMAP.md` current. The MacBook Air only receives
   releases (it updates itself from `main`). **Standing go-ahead (Pete, 2026-11-19,
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
-  without asking each time. All other gates still apply: code review and security review on the release diff, green
+  without asking each time. **Repeated 2026-12-31 to the cloud session while the dev Mac was disconnected ("You should release on your own"):** it holds the release role until the dev Mac is back. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.23.214`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.31.215`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.

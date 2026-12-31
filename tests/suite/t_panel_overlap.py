@@ -6,26 +6,9 @@
 # behave as before. Fakes only: no network, no orders.
 import os, time, tempfile, importlib.util, traceback
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
-spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
-E.injury_note = lambda code, *teams, hours=48: ([], False)
-import datetime as _dt; _u = _dt.datetime.now(_dt.timezone.utc); E.PACIFIC = _dt.timezone(_dt.timedelta(hours=round(12 - _u.hour - _u.minute / 60)))
-E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
-E.MAIN_SAVED = os.path.join(E.HERE, "no_shared_settings.json")
-E.SIZING_FILE = os.path.join(E.HERE, "s.json"); E.CUTOFF_FILE = os.path.join(E.HERE, "c.json")
-E.REBUILD_FLAG = os.path.join(E.HERE, "panel_rebuild.flag"); E.REBUILD_STATE = os.path.join(E.HERE, "combo_rebuild.json")
-E.BUY_FLAG = os.path.join(E.HERE, "panel_buy.flag")
-E.account_events = lambda *a, **k: set()
-E.kalshi_send = lambda *a, **k: {}
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 now = time.time()
 BOUGHT = []
-E.book_depth = lambda t, max_age=60: {"ask": 0.50, "bid": 0.49}
-E.buy_single = lambda t, n, px: (BOUGHT.append((t, n, px)) or (n, None))
-E.CFG.update(overlap_guard=True, overlap_n=2, overlap_pct=8)
-E.store_x("create table if not exists killer(ts real, kind text, legs text, picks text, mode text, status text, "
-          "stake real, pays real, pct real, why text, outcome text)")
-E.store_x("create table if not exists maker(ts real, ticker text, pick text, mode text, price real, n int, fair real, "
-          "status text, order_id text, filled real, outcome text, updated real, kick real, why text)")
 ACCT = {"bets": [], "pos": [], "bets_err": None, "pos_err": None, "balance": 500.0, "reads": 0}
 
 
@@ -42,8 +25,34 @@ def fake_positions():
     return list(ACCT["pos"])
 
 
-E.cap_bets = fake_cap_bets
-E._positions_strict = fake_positions
+
+
+def prep(path):
+    """The engine at `path`, loaded and wired to the fakes (the real one, or a mutant of it)."""
+    spec = importlib.util.spec_from_file_location("E", path); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+    E.injury_note = lambda code, *teams, hours=48: ([], False)
+    import datetime as _dt; _u = _dt.datetime.now(_dt.timezone.utc); E.PACIFIC = _dt.timezone(_dt.timedelta(hours=round(12 - _u.hour - _u.minute / 60)))
+    E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
+    E.MAIN_SAVED = os.path.join(E.HERE, "no_shared_settings.json")
+    E.SIZING_FILE = os.path.join(E.HERE, "s.json"); E.CUTOFF_FILE = os.path.join(E.HERE, "c.json")
+    E.REBUILD_FLAG = os.path.join(E.HERE, "panel_rebuild.flag"); E.REBUILD_STATE = os.path.join(E.HERE, "combo_rebuild.json")
+    E.BUY_FLAG = os.path.join(E.HERE, "panel_buy.flag")
+    E.account_events = lambda *a, **k: set()
+    E.kalshi_send = lambda *a, **k: {}
+    E.book_depth = lambda t, max_age=60: {"ask": 0.50, "bid": 0.49}
+    E.buy_single = lambda t, n, px: (BOUGHT.append((t, n, px)) or (n, None))
+    E.CFG.update(overlap_guard=True, overlap_n=2, overlap_pct=8)
+    E.store_x("create table if not exists killer(ts real, kind text, legs text, picks text, mode text, status text, "
+              "stake real, pays real, pct real, why text, outcome text)")
+    E.store_x("create table if not exists maker(ts real, ticker text, pick text, mode text, price real, n int, fair real, "
+              "status text, order_id text, filled real, outcome text, updated real, kick real, why text)")
+
+    E.cap_bets = fake_cap_bets
+    E._positions_strict = fake_positions
+    return E
+
+
+E = prep("wahome/engine.py")
 GA, GB = "KXNBAGAME-26NOV23AAABBB", "KXNBAGAME-26NOV23CCCDDD"
 
 
@@ -257,6 +266,92 @@ def t_add_anyway():
     ACCT.update(pos_err=None)
 
 
+def t_reads_once_per_pass():
+    """Post-release-214 hardening: a pass reads the positions once while the reads succeed (not once per bet), and again
+    after it may have placed an order (a bought bet changes what is open)."""
+    A = mk(GA + "-AAA", GA, now + 9 * 3600); B = mk(GB + "-CCC", GB, now + 10 * 3600)
+    lines = [combo([GA + "-AAA", GB + "-CCC"], 4.0), combo([GA + "-BBB", GB + "-DDD"], 3.0)]
+    setup([A, B], bets=lines)
+    ACCT["reads"] = 0
+    E.panel_exec()
+    c = items()
+    ok("two bets, both games at the line, reads fine: both skipped on ONE positions read", ACCT["reads"] == 1
+       and c[A["id"]]["state"] == "skipped" and c[B["id"]]["state"] == "skipped" and not BOUGHT)
+    setup([A, B])
+    ACCT["reads"] = 0
+    E.panel_exec()
+    ok("two clear bets: both bought, and the positions were read again after the first buy (2 reads, not 1)",
+       len(BOUGHT) == 2 and ACCT["reads"] == 2)
+    E.panel_exec()
+    ok("...a later pass reads afresh (the memo never outlives a pass)", ACCT["reads"] == 2)   # nothing left to buy: no read at all
+    setup([A, B], bets=lines)
+    E.panel_exec()
+    ACCT["reads"] = 0
+    ACCT.update(bets=[])
+    E._set_items(E._panel_day(), "real", {A["id"]: {"state": "scheduled", "overlap": None}})
+    E.panel_exec()
+    ok("...and a bet put back to waiting is checked on a fresh read next pass (1 read, now clear, bought)",
+       ACCT["reads"] == 1 and items()[A["id"]]["state"] == "bought")
+
+
+def t_widen_only_added_games():
+    """#1404 follow-up: a later add's tap never widens an earlier bet's saved Add anyway on a game it did not add a bet on."""
+    A = mk(GA + "-AAA", GA, now + 9 * 3600)
+    T = mk(GA + "TOT-AAA", GA + "TOT", now + 9 * 3600)
+    T["legs"][0].update(ticker=GA.replace("GAME", "TOTAL") + "-200", event=GA.replace("GAME", "TOTAL"))
+    T["id"] = "single:total"
+    E.KICKOFF[T["legs"][0]["event"]] = E.KICKOFF[GA]
+    C = mk(GB + "-CCC", GB, now + 10 * 3600)
+    key = E.overlap_key(GA)
+    setup([])
+    ACCT.update(bets=[combo([GA + "-CCC"], 4.0), combo([GA + "-DDD"], 3.0)])
+
+    def add(c, allow):
+        E.panel_save_draft(dict(E.panel_get("real"), items=[dict(c, stake=5.0)]), "extra")
+        return E.panel_add([c["id"]], "extra", allow=allow)
+    add(A, [key])
+    add(T, None)
+    add(C, [key])
+    it = items()
+    ok("a later add on another game, tapping Add anyway for the first game: all three are waiting",
+       all(it.get(c["id"], {}).get("state") == "scheduled" for c in (A, T, C)))
+    ok("...and the first bet's saved list is not widened with the bet added without a tap", it[A["id"]]["over_ok"][key][2] == [])
+
+
 for n, f in (("add_anyway", t_add_anyway), ("stays_out", t_stays_out), ("siblings", t_siblings), ("long_unread", t_long_unread), ("at_line", t_at_line), ("pct_line", t_pct_line), ("unreadable", t_unreadable),
-             ("one_read", t_one_failed_read_per_pass), ("unchanged", t_unchanged)):
+             ("one_read", t_one_failed_read_per_pass), ("unchanged", t_unchanged), ("reads_once", t_reads_once_per_pass),
+             ("widen", t_widen_only_added_games)):
     safe(n, f)
+
+# ---- mutants: each change above must be caught (a test that still passes with the change undone proves nothing)
+SRC = open("wahome/engine.py", encoding="utf-8").read()
+
+
+def mutant(label, old, new, fn):
+    global E
+    assert SRC.count(old) == 1, label
+    real = E
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "mut_engine.py")
+    open(path, "w", encoding="utf-8").write(SRC.replace(old, new))
+    E = prep(path)
+    caught, orig_ok = [], globals()["ok"]
+    globals()["ok"] = lambda n, c: caught.append((n, bool(c)))       # collect instead of printing: the mutant must FAIL some check
+    try:
+        fn()
+    except Exception as err:                                        # a crash is not a catch: say so
+        globals()["ok"] = orig_ok
+        E = real
+        ok("MUT " + label + " ran without crashing (" + type(err).__name__ + ")", False)
+        return
+    finally:
+        globals()["ok"] = orig_ok
+        E = real
+    ok("MUT " + label + " is caught", any(not c for _, c in caught))
+    if not any(not c for _, c in caught):
+        print("     (checks that still passed:", "; ".join(n for n, _ in caught), ")")
+
+
+mutant("the positions are read per bet again", "    if hit and time.time() - hit[0] <= POS_MEMO_SECS:", "    if False:", t_reads_once_per_pass)
+mutant("no re-read after a buy", "            pass_reads_forget(ov_memo)                      # an order may go out", "            pass                                            # an order may go out", t_reads_once_per_pass)
+mutant("widening ignores the games added in this call", "if k not in allowed or k not in added_games:", "if k not in allowed:", t_widen_only_added_games)

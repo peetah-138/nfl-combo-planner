@@ -6,6 +6,8 @@ places an order, no other network call, nothing the app calls.
     python3 tools/clv_scorecard.py --db ~/combowatch/combo_history.db
     python3 tools/clv_scorecard.py --prod [--limit N]
     python3 tools/clv_scorecard.py --db FILE --json
+    python3 tools/clv_scorecard.py --prod --since 2026-12-19        # only bets from that day on (after a rule change)
+    python3 tools/clv_scorecard.py --prod --until 2026-12-18        # and the bets before it
 
 The question: do we buy at a better price than the market ends up at? CLV here is the market's closing price minus the price we
 paid, in cents per contract (positive = the market moved our way after we bought). It is the quickest honest read on "smarter =
@@ -19,9 +21,10 @@ contract: never dollar balances, account amounts or identity. A group under MIN_
 It reads `timing_log` (price paid `p_buy`, closing price `close`, stake, result, net) and the saved panel bets (leg count).
 Overlap with tools/timing_report.py: that one cuts net dollars and ROI by hours-before and league, with CLV against the
 build price; this one is cents-per-contract CLV against the price actually paid, adds bet type, longshots and live-vs-pregame,
-and ends with a plain-English summary. It reuses that tool's league names and the same bucket cut-offs.
+crosses league with bet type and timing, and ends with a plain-English summary. It reuses that tool's league names and the same bucket cut-offs.
 """
 import argparse
+import datetime
 import importlib.util
 import json
 import math
@@ -138,6 +141,23 @@ def cuts(rows):
     return out
 
 
+def crosses(rows):
+    """League x bet type, and the same split by how long before the start, pregame bets only (live buys have no close). Only
+    groups with MIN_N closes are listed, worst CLV first; the rest are counted, so a thin group is never ranked."""
+    out = {}
+    for name, f in (("league x bet type", lambda r: (r["league"], r["type"])),
+                    ("league x bet type x timing", lambda r: (r["league"], r["type"], r["age"]))):
+        g = defaultdict(list)
+        for r in rows:
+            if not r["live"]:
+                g[f(r)].append(r)
+        st = [(k, stats(v)) for k, v in g.items()]
+        listed = sorted((x for x in st if not x[1]["few"]), key=lambda x: x[1]["clv_c"])
+        out[name] = {"groups": [dict(s, league=k[0], type=k[1], age=k[2] if len(k) > 2 else "all", verdict=verdict(s)) for k, s in listed],
+                     "too_few": len(st) - len(listed)}
+    return out
+
+
 def build(timing_rows, legs_rows):
     legs = {f"{r.get('mode')}|{r.get('day')}|{r.get('id')}": r.get("nlegs") for r in legs_rows}
     rows = [normalise(r, legs) for r in timing_rows]
@@ -146,6 +166,7 @@ def build(timing_rows, legs_rows):
         rs = [r for r in rows if r["mode"] == mode]
         out["modes"][mode] = {"all": stats(rs), "cuts": cuts(rs)}
         out["modes"][mode]["summary"] = summary(out["modes"][mode]["cuts"])
+        out["modes"][mode]["crosses"] = crosses(rs)
     return out
 
 
@@ -233,6 +254,15 @@ def render(rep):
                 cv = "   n/a" if s["cover"] is None else f"{s['cover']*100:.0f}%"
                 lines.append(f"  {_name(dim, k):<26}{s['n']:>5}{s['clv_n']:>8}{cv:>8}{_fmt(s['clv_c'], '{:+.1f}'):>16}{up:>11}{s['settled']:>8}"
                              f"{_fmt(s['net_c'], '{:+.1f}'):>19}  {_note(s)}")
+        for name, x in sec.get("crosses", {}).items():
+            lines += ["", f"[{mode}] by {name} (pregame, worst first; {x['too_few']} groups under {rep['min_n']} closes not listed)"]
+            for g in x["groups"]:
+                when = "" if g["age"] == "all" else ", " + AGE_NAME.get(g["age"], "Unknown timing")
+                label = f"{g['league']}, {TYPE_NAME.get(g['type'], g['type'])}{when}"
+                lines.append(f"  {label:<52}{g['clv_n']:>5} closes {g['clv_c']:>+6.1f} c  95% {_band(g)}  {g['verdict']}")
+            if not x["groups"]:
+                lines.append("  No group has enough closes yet.")
+        lines.append("  With this many groups, one can look clearly off by luck alone: check a group again on later bets before acting on it.")
         sm = sec["summary"]
         lines += ["", f"[{mode}] What is behind the close and what is not (top 5, plain English)"]
         lines += [f"  {i}. {t}" for i, t in enumerate(sm["top"], 1)] or ["  Nothing is clearly ahead of or behind the close yet."]
@@ -243,18 +273,42 @@ def render(rep):
     return "\n".join(lines)
 
 
+def legs_sql(since=None, until=None):
+    """LEGS_SQL cut to the same days, so its row limit covers the same bets."""
+    w = _days("panel.day", since, until)
+    return LEGS_SQL.replace(" order by", "".join(" and " + c for c in w) + " order by")
+
+
+def _days(col, since, until):
+    return [f"{col} {op} '{datetime.date.fromisoformat(d).isoformat()}'" for op, d in ((">=", since), ("<=", until)) if d]
+
+
+def timing_sql(since=None, until=None):
+    """TIMING_SQL cut to the bet days asked for (both inclusive). Filtered in the query, so the row limit counts only those
+    days. The dates are re-written from parsed values, never pasted through."""
+    w = _days("day", since, until)
+    return TIMING_SQL.replace(" order by", " where " + " and ".join(w) + " order by") if w else TIMING_SQL
+
+
+def _day(text):
+    try:
+        return datetime.date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a date like 2026-12-19: {text!r}")
+
+
 def _query(con, sql):
     cur = con.execute(sql)
     cols = [c[0] for c in cur.description]
     return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
-def from_db(path):
+def from_db(path, since=None, until=None):
     con = sqlite3.connect(pathlib.Path(os.path.expanduser(path)).absolute().as_uri() + "?mode=ro", uri=True)
     try:
-        timing = _query(con, TIMING_SQL)
+        timing = _query(con, timing_sql(since, until))
         try:
-            legs = _query(con, LEGS_SQL)
+            legs = _query(con, legs_sql(since, until))
         except sqlite3.Error:
             legs = []
         return timing, legs
@@ -262,9 +316,9 @@ def from_db(path):
         con.close()
 
 
-def from_prod(limit=DEFAULT_LIMIT):
+def from_prod(limit=DEFAULT_LIMIT, since=None, until=None):
     out = []
-    for sql in (TIMING_SQL, LEGS_SQL):
+    for sql in (timing_sql(since, until), legs_sql(since, until)):
         p = subprocess.run([sys.executable, os.path.join(HERE, "read_prod_logs.py"), "--source", "db", "--sql", sql, "--json",
                             "--limit", str(limit)], capture_output=True, text=True, timeout=120)
         sys.stderr.write(p.stderr or "")                    # includes the "answer was cut short" warning
@@ -280,15 +334,19 @@ def main(argv=None):
     ap.add_argument("--prod", action="store_true", help="read through tools/read_prod_logs.py")
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--since", type=_day, help="only bets from this day on (YYYY-MM-DD, inclusive)")
+    ap.add_argument("--until", type=_day, help="only bets up to this day (YYYY-MM-DD, inclusive)")
     a = ap.parse_args(argv)
     if not a.db and not a.prod:
         ap.error("give --db FILE or --prod")
     try:
-        timing, legs = from_db(a.db) if a.db else from_prod(a.limit)
+        timing, legs = from_db(a.db, a.since, a.until) if a.db else from_prod(a.limit, a.since, a.until)
     except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError) as err:
         print(f"skipped: could not read the data ({type(err).__name__}: {err})")
         return 1
     rep = build(timing, legs)
+    if (a.since or a.until) and not a.json:
+        print(f"Only bets from {a.since or 'the start'} to {a.until or 'now'}.")
     print(json.dumps(rep, indent=1) if a.json else render(rep))
     return 0
 

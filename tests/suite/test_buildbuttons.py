@@ -5,7 +5,10 @@ never runs off the edge and no label is clipped. (2) the Get price button doesn'
 asked for (or a buy is under way) a refresh tick (load, renderBuild, the countdown) keeps the very same button element,
 with the same opacity; only the "Ns left" number changes inside it, and nothing is redrawn every second. Prices and buys
 are held in the page by a fake fetch (never a real order). Prints PROBLEMS."""
+import os, sys
 import requests
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pwcalm  # noqa: F401  (money buttons answer a plain click)
 exec(open("test_settings.py").read().split("with sync_playwright() as pw:")[0])
 
 problems = []
